@@ -15,7 +15,7 @@ import java.util.concurrent.Semaphore
  * The caller owns and must wipe the returned key after its final cryptographic use.
  */
 class Argon2idKeyDeriver(
-    private val argon2: Argon2Kt = Argon2Kt()
+    private val argon2Provider: () -> Argon2Kt = { Argon2Kt() }
 ) {
     fun derive(
         passwordUtf8: ByteArray,
@@ -25,6 +25,7 @@ class Argon2idKeyDeriver(
         parallelism: Int = Vlt1Header.DEFAULT_PARALLELISM
     ): ByteArray {
         require(passwordUtf8.isNotEmpty()) { "Password must not be empty" }
+        require(passwordUtf8.size <= MAX_PASSWORD_BYTES) { "Password is too long" }
         require(salt.size == Vlt1Header.SALT_SIZE) { "VLT1 salt must be 16 bytes" }
         require(memoryKiB in Vlt1Header.MIN_MEMORY_KIB..Vlt1Header.MAX_MEMORY_KIB)
         require(iterations in Vlt1Header.MIN_ITERATIONS..Vlt1Header.MAX_ITERATIONS)
@@ -39,7 +40,7 @@ class Argon2idKeyDeriver(
             passwordBuffer.put(passwordUtf8).position(0)
             saltBuffer.put(salt).position(0)
 
-            val result = argon2.hash(
+            val result = argon2Provider().hash(
                 mode = Argon2Mode.ARGON2_ID,
                 password = passwordBuffer,
                 salt = saltBuffer,
@@ -71,6 +72,7 @@ class Argon2idKeyDeriver(
 
     companion object {
         private const val KEY_SIZE = 32
+        private const val MAX_PASSWORD_BYTES = 1024
         private val kdfPermit = Semaphore(1, true)
 
         fun newSalt(random: SecureRandom = SecureRandom()): ByteArray =
