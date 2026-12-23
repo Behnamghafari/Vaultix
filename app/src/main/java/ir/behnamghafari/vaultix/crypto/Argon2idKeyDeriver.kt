@@ -50,10 +50,11 @@ class Argon2idKeyDeriver(
                 hashLengthInBytes = KEY_SIZE,
                 version = Argon2Version.V13
             )
-            rawKey = result.rawHash
+            val keyBuffer = result.rawHash
+            rawKey = keyBuffer
             encoded = result.encodedOutput
             val key = ByteArray(KEY_SIZE)
-            rawKey.duplicate().apply { position(0) }.get(key)
+            keyBuffer.duplicate().apply { position(0) }.get(key)
             return key
         } finally {
             wipe(passwordBuffer)
