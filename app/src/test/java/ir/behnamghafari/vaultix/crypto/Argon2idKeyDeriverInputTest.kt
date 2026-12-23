@@ -10,7 +10,10 @@ class Argon2idKeyDeriverInputTest {
         assertThrows(IllegalArgumentException::class.java) {
             deriver.derive(
                 passwordUtf8 = byteArrayOf(),
-                salt = ByteArray(Vlt1Header.SALT_SIZE)
+                salt = ByteArray(Vlt1Header.SALT_SIZE),
+                memoryKiB = Vlt1Header.DEFAULT_MEMORY_KIB,
+                iterations = Vlt1Header.DEFAULT_ITERATIONS,
+                parallelism = Vlt1Header.DEFAULT_PARALLELISM
             )
         }
     }
@@ -21,7 +24,10 @@ class Argon2idKeyDeriverInputTest {
         assertThrows(IllegalArgumentException::class.java) {
             deriver.derive(
                 passwordUtf8 = byteArrayOf(1, 2, 3),
-                salt = ByteArray(8)
+                salt = ByteArray(8),
+                memoryKiB = Vlt1Header.DEFAULT_MEMORY_KIB,
+                iterations = Vlt1Header.DEFAULT_ITERATIONS,
+                parallelism = Vlt1Header.DEFAULT_PARALLELISM
             )
         }
     }
