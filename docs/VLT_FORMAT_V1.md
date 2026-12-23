@@ -46,10 +46,10 @@ All integer fields are unsigned big-endian. The v1 fixed header is exactly 64 by
 
 | Offset | Size | Field |
 |---:|---:|---|
-| 0 | 8 | Magic bytes: ASCII `VLTIX\r\n\x1A` followed by NUL |
+| 0 | 8 | Magic bytes: exact bytes `56 4C 54 58 0D 0A 1A 00` (ASCII `VLTX` + CRLF + SUB + NUL) |
 | 8 | 2 | Format version: 1 |
-| 10 | 1 | KDF ID: 1 = Argon2id v1.3 |
-| 11 | 1 | Cipher ID: 1 = AES-256-GCM |
+| 10 | 1 | KDF ID: 1 = Argon2id v1.3 (wire identifier; library enum values are not serialized) |
+| 11 | 1 | Cipher ID: 1 = AES-256-GCM (wire identifier) |
 | 12 | 4 | Argon2 memory in KiB |
 | 16 | 4 | Argon2 iterations |
 | 20 | 4 | Argon2 parallelism |
