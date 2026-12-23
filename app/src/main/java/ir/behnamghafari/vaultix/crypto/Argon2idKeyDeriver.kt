@@ -1,0 +1,79 @@
+package ir.behnamghafari.vaultix.crypto
+
+import com.lambdapioneer.argon2kt.Argon2Kt
+import com.lambdapioneer.argon2kt.Argon2Mode
+import com.lambdapioneer.argon2kt.Argon2Version
+import java.nio.ByteBuffer
+import java.security.SecureRandom
+import java.util.concurrent.Semaphore
+
+/**
+ * Argon2id v1.3 key derivation for VLT1.
+ *
+ * Call from a background thread. Only one memory-hard derivation is allowed
+ * concurrently so multiple selected files cannot multiply the KDF memory cost.
+ * The caller owns and must wipe the returned key after its final cryptographic use.
+ */
+class Argon2idKeyDeriver(
+    private val argon2: Argon2Kt = Argon2Kt()
+) {
+    fun derive(
+        passwordUtf8: ByteArray,
+        salt: ByteArray,
+        memoryKiB: Int = Vlt1Header.DEFAULT_MEMORY_KIB,
+        iterations: Int = Vlt1Header.DEFAULT_ITERATIONS,
+        parallelism: Int = Vlt1Header.DEFAULT_PARALLELISM
+    ): ByteArray {
+        require(passwordUtf8.isNotEmpty()) { "Password must not be empty" }
+        require(salt.size == Vlt1Header.SALT_SIZE) { "VLT1 salt must be 16 bytes" }
+        require(memoryKiB in Vlt1Header.MIN_MEMORY_KIB..Vlt1Header.MAX_MEMORY_KIB)
+        require(iterations in Vlt1Header.MIN_ITERATIONS..Vlt1Header.MAX_ITERATIONS)
+        require(parallelism in Vlt1Header.MIN_PARALLELISM..Vlt1Header.MAX_PARALLELISM)
+
+        kdfPermit.acquire()
+        val passwordBuffer = ByteBuffer.allocateDirect(passwordUtf8.size)
+        val saltBuffer = ByteBuffer.allocateDirect(salt.size)
+        var rawKey: ByteBuffer? = null
+        var encoded: ByteBuffer? = null
+        try {
+            passwordBuffer.put(passwordUtf8).position(0)
+            saltBuffer.put(salt).position(0)
+
+            val result = argon2.hash(
+                mode = Argon2Mode.ARGON2_ID,
+                password = passwordBuffer,
+                salt = saltBuffer,
+                tCostInIterations = iterations,
+                mCostInKibibyte = memoryKiB,
+                parallelism = parallelism,
+                hashLengthInBytes = KEY_SIZE,
+                version = Argon2Version.V13
+            )
+            rawKey = result.rawHash
+            encoded = result.encodedOutput
+            val key = ByteArray(KEY_SIZE)
+            rawKey.duplicate().apply { position(0) }.get(key)
+            return key
+        } finally {
+            wipe(passwordBuffer)
+            wipe(saltBuffer)
+            rawKey?.let(::wipe)
+            encoded?.let(::wipe)
+            kdfPermit.release()
+        }
+    }
+
+    private fun wipe(buffer: ByteBuffer) {
+        buffer.clear()
+        while (buffer.hasRemaining()) buffer.put(0)
+        buffer.clear()
+    }
+
+    companion object {
+        private const val KEY_SIZE = 32
+        private val kdfPermit = Semaphore(1, true)
+
+        fun newSalt(random: SecureRandom = SecureRandom()): ByteArray =
+            ByteArray(Vlt1Header.SALT_SIZE).also(random::nextBytes)
+    }
+}
