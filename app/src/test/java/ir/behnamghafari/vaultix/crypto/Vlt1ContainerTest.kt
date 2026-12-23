@@ -1,0 +1,85 @@
+package ir.behnamghafari.vaultix.crypto
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.security.MessageDigest
+
+class Vlt1ContainerTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private val testKdf = Vlt1KeyDeriver { password, salt, _, _, _ ->
+        MessageDigest.getInstance("SHA-256").digest(password + salt)
+    }
+
+    @Test
+    fun roundTripsEmptySmallAndMultiChunkFiles() {
+        val container = Vlt1Container(testKdf)
+        val sizes = listOf(0, 37, Vlt1Header.DEFAULT_CHUNK_SIZE, Vlt1Header.DEFAULT_CHUNK_SIZE + 19,
+            Vlt1Header.DEFAULT_CHUNK_SIZE * 2 + 11)
+        sizes.forEachIndexed { index, size ->
+            val source = File(temp.root, "input-$index.bin")
+            val bytes = ByteArray(size) { ((it * 31 + index) and 0xFF).toByte() }
+            source.writeBytes(bytes)
+            val encrypted = File(temp.root, "output-$index.vltx")
+            container.encrypt(source, encrypted, "test-pass".toByteArray(), temp.root, "application/octet-stream")
+            assertEquals(true, encrypted.isFile)
+            container.decryptToPrivateTemp(encrypted, "test-pass".toByteArray(), temp.root).use { restored ->
+                assertEquals(source.name, restored.metadata.originalDisplayName)
+                assertArrayEquals(bytes, restored.file.readBytes())
+            }
+        }
+    }
+
+    @Test
+    fun rejectsWrongPasswordAndPreservesEncryptedSource() {
+        val container = Vlt1Container(testKdf)
+        val source = File(temp.root, "secret.txt").apply { writeText("private data") }
+        val encrypted = File(temp.root, "secret.vltx")
+        container.encrypt(source, encrypted, "right".toByteArray(), temp.root)
+        assertThrows(Exception::class.java) {
+            container.decryptToPrivateTemp(encrypted, "wrong".toByteArray(), temp.root)
+        }
+        assertEquals(true, encrypted.exists())
+    }
+
+    @Test
+    fun rejectsTruncationAndAppendedBytes() {
+        val container = Vlt1Container(testKdf)
+        val source = File(temp.root, "payload.bin").apply { writeBytes(ByteArray(4097) { it.toByte() }) }
+        val encrypted = File(temp.root, "payload.vltx")
+        container.encrypt(source, encrypted, "pass".toByteArray(), temp.root)
+
+        val original = encrypted.readBytes()
+        val truncated = File(temp.root, "truncated.vltx").apply { writeBytes(original.copyOf(original.size - 1)) }
+        assertThrows(Exception::class.java) {
+            container.decryptToPrivateTemp(truncated, "pass".toByteArray(), temp.root)
+        }
+
+        val appended = File(temp.root, "appended.vltx").apply { writeBytes(original + byteArrayOf(1)) }
+        assertThrows(Exception::class.java) {
+            container.decryptToPrivateTemp(appended, "pass".toByteArray(), temp.root)
+        }
+    }
+
+    @Test
+    fun rejectsModifiedPayloadAndUnsafeMetadataNames() {
+        val container = Vlt1Container(testKdf)
+        val source = File(temp.root, "tamper.bin").apply { writeBytes(ByteArray(5000) { 7 }) }
+        val encrypted = File(temp.root, "tamper.vltx")
+        container.encrypt(source, encrypted, "pass".toByteArray(), temp.root)
+        val bytes = encrypted.readBytes()
+        bytes[bytes.size - 20] = (bytes[bytes.size - 20].toInt() xor 0x40).toByte()
+        val tampered = File(temp.root, "tampered.vltx").apply { writeBytes(bytes) }
+        assertThrows(Exception::class.java) {
+            container.decryptToPrivateTemp(tampered, "pass".toByteArray(), temp.root)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1MetadataCodec.encode(Vlt1Metadata("../escape.txt", null, 1, null))
+        }
+    }
+}

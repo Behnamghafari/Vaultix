@@ -12,8 +12,8 @@ android {
         applicationId = "ir.behnamghafari.vaultix"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -51,8 +51,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
-    // Argon2id v1.3 KDF; native ABI and device behavior must pass release validation.
     implementation("com.lambdapioneer.argon2kt:argon2kt:1.6.0")
+    implementation("org.json:json:20240303")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

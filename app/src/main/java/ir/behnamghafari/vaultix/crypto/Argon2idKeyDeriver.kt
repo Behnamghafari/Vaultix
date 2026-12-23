@@ -16,13 +16,13 @@ import java.util.concurrent.Semaphore
  */
 class Argon2idKeyDeriver(
     private val argon2Provider: () -> Argon2Kt = { Argon2Kt() }
-) {
-    fun derive(
+) : Vlt1KeyDeriver {
+    override fun derive(
         passwordUtf8: ByteArray,
         salt: ByteArray,
-        memoryKiB: Int = Vlt1Header.DEFAULT_MEMORY_KIB,
-        iterations: Int = Vlt1Header.DEFAULT_ITERATIONS,
-        parallelism: Int = Vlt1Header.DEFAULT_PARALLELISM
+        memoryKiB: Int,
+        iterations: Int,
+        parallelism: Int
     ): ByteArray {
         require(passwordUtf8.isNotEmpty()) { "Password must not be empty" }
         require(passwordUtf8.size <= MAX_PASSWORD_BYTES) { "Password is too long" }
