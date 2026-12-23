@@ -88,9 +88,9 @@ fun interface Vlt1KeyDeriver {
     fun derive(
         passwordUtf8: ByteArray,
         salt: ByteArray,
-        memoryKiB: Int = Vlt1Header.DEFAULT_MEMORY_KIB,
-        iterations: Int = Vlt1Header.DEFAULT_ITERATIONS,
-        parallelism: Int = Vlt1Header.DEFAULT_PARALLELISM
+        memoryKiB: Int,
+        iterations: Int,
+        parallelism: Int
     ): ByteArray
 }
 
@@ -159,24 +159,31 @@ class Vlt1Container(
 
                     BufferedInputStream(FileInputStream(source)).use { input ->
                         val buffer = ByteArray(header.chunkSize)
-                        while (true) {
-                            val count = readChunk(input, buffer)
-                            if (count == 0) break
-                            require(nextIndex < MAX_RECORD_INDEX) { "VLT1 record index space exhausted" }
-                            val plain = if (count == buffer.size) buffer.copyOf() else buffer.copyOf(count)
-                            digest.update(plain)
-                            totalBytes = Math.addExact(totalBytes, count.toLong())
-                            val recordHeader = recordHeader(nextIndex, count, FLAG_DATA)
-                            val cipherText = Vlt1AesGcm.encrypt(
-                                key,
-                                Vlt1AesGcm.payloadNonce(header.noncePrefix, nextIndex.toInt()),
-                                Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader),
-                                plain
-                            )
-                            out.write(recordHeader)
-                            out.write(cipherText)
-                            plain.fill(0)
-                            nextIndex++
+                        try {
+                            while (true) {
+                                val count = readChunk(input, buffer)
+                                if (count == 0) break
+                                require(nextIndex < MAX_RECORD_INDEX) { "VLT1 record index space exhausted" }
+                                val plain = if (count == buffer.size) buffer.copyOf() else buffer.copyOf(count)
+                                try {
+                                    digest.update(plain)
+                                    totalBytes = Math.addExact(totalBytes, count.toLong())
+                                    val recordHeader = recordHeader(nextIndex, count, FLAG_DATA)
+                                    val cipherText = Vlt1AesGcm.encrypt(
+                                        key,
+                                        Vlt1AesGcm.payloadNonce(header.noncePrefix, nextIndex.toInt()),
+                                        Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader),
+                                        plain
+                                    )
+                                    out.write(recordHeader)
+                                    out.write(cipherText)
+                                } finally {
+                                    plain.fill(0)
+                                }
+                                nextIndex++
+                            }
+                        } finally {
+                            buffer.fill(0)
                         }
                     }
                     require(totalBytes == metadata.originalSizeBytes) {
@@ -264,6 +271,7 @@ class Vlt1Container(
                         BufferedOutputStream(fileOut).use { out ->
                             var expectedIndex = 0L
                             var totalBytes = 0L
+                            var previousDataLength: Int? = null
                             while (true) {
                                 val recordHeader = ByteArray(Vlt1AesGcm.RECORD_HEADER_SIZE)
                                 input.readFully(recordHeader)
@@ -274,6 +282,9 @@ class Vlt1Container(
                                 val aad = Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader)
                                 when (parsed.flags) {
                                     FLAG_DATA -> {
+                                        require(previousDataLength == null || previousDataLength == header.chunkSize) {
+                                            "Only the final VLT1 data record may be shorter than chunk size"
+                                        }
                                         require(parsed.length in 1..header.chunkSize) { "Invalid VLT1 data record length" }
                                         val cipherText = ByteArray(parsed.length + Vlt1AesGcm.TAG_SIZE_BYTES)
                                         input.readFully(cipherText)
@@ -287,6 +298,7 @@ class Vlt1Container(
                                             plain.fill(0)
                                             cipherText.fill(0)
                                         }
+                                        previousDataLength = parsed.length
                                         expectedIndex++
                                     }
                                     FLAG_FINAL -> {
