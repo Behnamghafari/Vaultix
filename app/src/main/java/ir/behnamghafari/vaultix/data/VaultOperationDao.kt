@@ -229,6 +229,52 @@ abstract class VaultOperationDao {
         return true
     }
 
+    /**
+     * RECOVERY_REQUIRED unlocks are retryable only after the exact journaled output
+     * has been confirmed absent or safely removed. State and URI changes are atomic.
+     */
+    @Transaction
+    open suspend fun finishRecoveryRequiredUnlockCleanup(
+        operationId: String,
+        itemId: String,
+        expectedOutputUri: String,
+        now: Long
+    ): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.UNLOCK ||
+            operation.status != OperationStatus.RECOVERY_REQUIRED ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.RECOVERY_REQUIRED ||
+            item.outputUri != expectedOutputUri
+        ) return false
+
+        if (clearRecoveryRequiredUnlockOutputUri(itemId, expectedOutputUri, now) != 1) return false
+        check(compareAndSetStatus(
+            operationId, OperationStatus.RECOVERY_REQUIRED,
+            OperationStatus.DECRYPTION_FAILED_RETRYABLE, now,
+            "RECOVERY_REQUIRED_OUTPUT_RECONCILED"
+        ) == 1) { "Recovery-required unlock state changed unexpectedly" }
+        check(compareAndSetItemStatus(
+            itemId, OperationItemStatus.RECOVERY_REQUIRED,
+            OperationItemStatus.FAILED_RETRYABLE, now,
+            "RECOVERY_REQUIRED_OUTPUT_RECONCILED"
+        ) == 1) { "Recovery-required unlock item state changed unexpectedly" }
+        return true
+    }
+
+    @Query("""
+        UPDATE vault_operation_items
+        SET outputUri = NULL, updatedAtEpochMs = :now, errorCode = NULL
+        WHERE id = :itemId AND outputUri = :expectedOutputUri
+          AND status = 'RECOVERY_REQUIRED'
+    """)
+    abstract suspend fun clearRecoveryRequiredUnlockOutputUri(
+        itemId: String,
+        expectedOutputUri: String,
+        now: Long
+    ): Int
+
     @Query("""
         UPDATE vault_operation_items
         SET outputUri = NULL, updatedAtEpochMs = :now, errorCode = NULL
@@ -247,6 +293,13 @@ abstract class VaultOperationDao {
         ORDER BY updatedAtEpochMs
     """)
     abstract suspend fun getInterruptedUnlockOperations(): List<VaultOperationEntity>
+
+    @Query("""
+        SELECT * FROM vault_operations
+        WHERE type = 'UNLOCK' AND status = 'RECOVERY_REQUIRED'
+        ORDER BY updatedAtEpochMs
+    """)
+    abstract suspend fun getRecoveryRequiredUnlockOperations(): List<VaultOperationEntity>
 
     @Query("SELECT * FROM vault_operations WHERE status = 'RECOVERY_REQUIRED' ORDER BY updatedAtEpochMs")
     abstract suspend fun getOperationsRequiringRecovery(): List<VaultOperationEntity>
