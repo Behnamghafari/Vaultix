@@ -163,7 +163,11 @@ internal object StorageQueryPlan {
             ?.split('/')
             ?.filter { it.isNotEmpty() }
             ?: return false
-        return "tree" in segments || "document" in segments
+        return when (segments.firstOrNull()) {
+            "tree" -> segments.size >= 2
+            "document" -> segments.size == 2
+            else -> false
+        }
     }
 }
 
