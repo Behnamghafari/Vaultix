@@ -82,7 +82,7 @@ The final record has the next expected chunk index, plaintext length zero, and f
 - Parse lengths with overflow-safe arithmetic and strict upper bounds.
 - Derive the key only after validating the fixed header and KDF parameters.
 - Authenticate metadata before exposing its contents.
-- Require sequential record indexes and valid record flags/lengths.
+- Require sequential record indexes and valid record flags/lengths. A data record with a short payload may only be followed by the final record; reject any later data record. The final record must use the exact next expected index, have zero plaintext length, authenticate an empty plaintext, and be followed immediately by EOF. Reject duplicate, skipped, reordered, early-final, unknown-flag, and trailing-record encodings.
 - Authenticate every record before writing its plaintext to the destination.
 - Write decrypted bytes only to a private temporary destination until the final record and EOF are verified.
 - Readers must accept a streaming input source (including SAF `ContentResolver` streams) without first materializing the encrypted file in shared storage; the reader owns and closes the supplied stream.
