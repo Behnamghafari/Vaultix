@@ -364,8 +364,13 @@ class Vlt1Container(
                                         val finalTag = ByteArray(Vlt1AesGcm.TAG_SIZE_BYTES)
                                         input.readFully(finalTag)
                                         val finalPlain = Vlt1AesGcm.decrypt(key!!, nonce, aad, finalTag)
-                                        require(finalPlain.isEmpty()) { "Invalid VLT1 final record" }
-                                        require(totalBytes == metadata.originalSizeBytes) { "VLT1 file size mismatch" }
+                                        try {
+                                            require(finalPlain.isEmpty()) { "Invalid VLT1 final record" }
+                                            require(totalBytes == metadata.originalSizeBytes) { "VLT1 file size mismatch" }
+                                        } finally {
+                                            finalPlain.fill(0)
+                                            finalTag.fill(0)
+                                        }
                                         require(input.read() == -1) { "Trailing bytes after VLT1 final record" }
                                         out.flush()
                                         fileOut.fd.sync()
