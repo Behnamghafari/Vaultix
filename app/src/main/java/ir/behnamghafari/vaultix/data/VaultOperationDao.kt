@@ -179,6 +179,64 @@ abstract class VaultOperationDao {
         return true
     }
 
+    /**
+     * Finalizes recovery only after the storage layer has confirmed that the exact
+     * journaled output was safely removed (or already absent). Clearing outputUri and
+     * making the operation retryable are one Room transaction.
+     */
+    @Transaction
+    open suspend fun finishPendingUnlockCleanup(
+        operationId: String,
+        itemId: String,
+        expectedOutputUri: String,
+        now: Long
+    ): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.UNLOCK ||
+            operation.status != OperationStatus.DECRYPTING ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.PROCESSING ||
+            item.outputUri != expectedOutputUri
+        ) return false
+
+        val itemUpdated = clearPendingUnlockOutputUri(
+            itemId = itemId,
+            expectedOutputUri = expectedOutputUri,
+            now = now
+        )
+        if (itemUpdated != 1) return false
+        val operationUpdated = compareAndSetStatus(
+            operationId = operationId,
+            expectedStatus = OperationStatus.DECRYPTING,
+            toStatus = OperationStatus.DECRYPTION_FAILED_RETRYABLE,
+            updatedAtEpochMs = now,
+            errorCode = "INTERRUPTED_PENDING_OUTPUT_CLEANED"
+        )
+        check(operationUpdated == 1) { "Unlock operation recovery state changed unexpectedly" }
+        val itemStatusUpdated = compareAndSetItemStatus(
+            itemId = itemId,
+            expectedStatus = OperationItemStatus.PROCESSING,
+            toStatus = OperationItemStatus.FAILED_RETRYABLE,
+            updatedAtEpochMs = now,
+            errorCode = "INTERRUPTED_PENDING_OUTPUT_CLEANED"
+        )
+        check(itemStatusUpdated == 1) { "Unlock item recovery state changed unexpectedly" }
+        return true
+    }
+
+    @Query("""
+        UPDATE vault_operation_items
+        SET outputUri = NULL, updatedAtEpochMs = :now, errorCode = NULL
+        WHERE id = :itemId AND outputUri = :expectedOutputUri
+          AND status = 'PROCESSING'
+    """)
+    abstract suspend fun clearPendingUnlockOutputUri(
+        itemId: String,
+        expectedOutputUri: String,
+        now: Long
+    ): Int
+
     @Query("SELECT * FROM vault_operations WHERE status = 'RECOVERY_REQUIRED' ORDER BY updatedAtEpochMs")
     abstract suspend fun getOperationsRequiringRecovery(): List<VaultOperationEntity>
 }
