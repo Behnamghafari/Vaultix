@@ -54,17 +54,33 @@ object Vlt1MetadataCodec {
         val json = JSONObject(text)
         val keys = json.keys().asSequence().toSet()
         require(keys == requiredKeys) { "Unsupported VLT1 metadata fields" }
-        require(json.getInt("metadataVersion") == 1) { "Unsupported metadata version" }
-        val mime = if (json.isNull("mimeType")) null else json.getString("mimeType")
-        val modified = if (json.isNull("originalModifiedTimeMillis")) null
-            else json.getLong("originalModifiedTimeMillis")
+        val versionValue = json.get("metadataVersion")
+        require(versionValue is Int && versionValue == 1) { "Unsupported metadata version" }
+
+        val nameValue = json.get("originalDisplayName")
+        require(nameValue is String) { "Invalid original display name type" }
+
+        val mimeValue = json.get("mimeType")
+        require(mimeValue === JSONObject.NULL || mimeValue is String) { "Invalid MIME type" }
+        val mime = if (mimeValue === JSONObject.NULL) null else mimeValue as String
+
+        val sizeValue = json.get("originalSizeBytes")
+        require(sizeValue is Int || sizeValue is Long) { "Invalid original file size type" }
+
+        val modifiedValue = json.get("originalModifiedTimeMillis")
+        require(modifiedValue === JSONObject.NULL || modifiedValue is Int || modifiedValue is Long) {
+            "Invalid original modified time type"
+        }
+        val modified = if (modifiedValue === JSONObject.NULL) null else (modifiedValue as Number).toLong()
+
         val metadata = Vlt1Metadata(
-            originalDisplayName = json.getString("originalDisplayName"),
+            originalDisplayName = nameValue,
             mimeType = mime,
-            originalSizeBytes = json.getLong("originalSizeBytes"),
+            originalSizeBytes = (sizeValue as Number).toLong(),
             originalModifiedTimeMillis = modified
         )
         validate(metadata)
+        require(encode(metadata).contentEquals(bytes)) { "Non-canonical or duplicate-key VLT1 metadata" }
         return metadata
     }
 
