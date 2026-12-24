@@ -82,11 +82,15 @@ interface PendingMediaStoreGateway {
     fun openOutput(uri: String): OutputStream?
     fun publish(uri: String): Boolean
     fun delete(uri: String): Boolean
+
+    /** True only when this exact URI still identifies a pending row owned by the package. */
+    fun isPendingOwnedBy(uri: String, packageName: String): Boolean = false
 }
 
 /** Android MediaStore implementation. */
 class ContentResolverPendingMediaStoreGateway(
-    private val contentResolver: ContentResolver
+    private val contentResolver: ContentResolver,
+    private val packageName: String
 ) : PendingMediaStoreGateway {
     private val collection: Uri
         get() = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -128,4 +132,22 @@ class ContentResolverPendingMediaStoreGateway(
 
     override fun delete(uri: String): Boolean =
         contentResolver.delete(Uri.parse(uri), null, null) == 1
+
+    override fun isPendingOwnedBy(uri: String, packageName: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || packageName != this.packageName) return false
+        val projection = arrayOf(
+            MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME
+        )
+        return runCatching {
+            contentResolver.query(Uri.parse(uri), projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use false
+                val pendingIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                val ownerIndex = cursor.getColumnIndex(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+                pendingIndex >= 0 && ownerIndex >= 0 &&
+                    cursor.getInt(pendingIndex) == 1 &&
+                    cursor.getString(ownerIndex) == this.packageName
+            } ?: false
+        }.getOrDefault(false)
+    }
 }
