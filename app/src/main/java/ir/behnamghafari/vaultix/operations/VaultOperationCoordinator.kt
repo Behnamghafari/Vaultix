@@ -15,6 +15,7 @@ import ir.behnamghafari.vaultix.storage.ContentResolverPrivateSourceStager
 import ir.behnamghafari.vaultix.storage.JournaledMediaStorePendingOutputPublisher
 import ir.behnamghafari.vaultix.storage.JournaledMediaStorePlaintextPublisher
 import ir.behnamghafari.vaultix.storage.PendingMediaStoreGateway
+import ir.behnamghafari.vaultix.storage.PendingMediaStoreRecovery
 import ir.behnamghafari.vaultix.storage.MediaStoreInputPolicy
 import ir.behnamghafari.vaultix.storage.Vlt1ContentResolverOutputVerifier
 import kotlinx.coroutines.Dispatchers
@@ -301,6 +302,22 @@ class VaultOperationCoordinator(
             password.fill(0)
         }
     }
+
+    /**
+     * Reconciles interrupted unlocks once at app startup. Only journaled pending
+     * outputs that the provider confirms are still pending and owned by this app
+     * can be deleted. Visible/unknown rows remain untouched for manual recovery.
+     */
+    suspend fun recoverInterruptedUnlocks(): List<Pair<String, InterruptedUnlockRecoveryResult>> =
+        withContext(Dispatchers.IO) {
+            val recovery = InterruptedUnlockRecovery(
+                journal = RoomInterruptedUnlockRecoveryJournal(dao),
+                pendingOutputRecovery = PendingMediaStoreRecovery(gateway, appContext.packageName)
+            )
+            dao.getInterruptedUnlockOperations().map { operation ->
+                operation.id to recovery.cleanupPendingOutputAndPrepareRetry(operation.id)
+            }
+        }
 
     private fun privateDirectory(name: String): File {
         val directory = File(appContext.filesDir, "vaultix/$name")
