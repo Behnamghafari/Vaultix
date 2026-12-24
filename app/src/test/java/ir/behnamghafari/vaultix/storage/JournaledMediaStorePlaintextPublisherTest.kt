@@ -100,6 +100,38 @@ class JournaledMediaStorePlaintextPublisherTest {
         assertFalse(gateway.published)
     }
 
+
+    @Test
+    fun readBackFailureDeletesPendingOutputAndNeverPublishes() = runBlocking {
+        val gateway = FakeGateway()
+        assertThrows(java.io.IOException::class.java) {
+            runBlocking {
+                publisher(gateway) { throw java.io.IOException("provider read failed") }.publish(
+                    sourceFile(), "restore-item-95", "restored.txt", "text/plain",
+                    "Documents/Vaultix/"
+                ) { true }
+            }
+        }
+        assertTrue(gateway.deleted)
+        assertFalse(gateway.published)
+        assertEquals(null, gateway.renamedName)
+    }
+
+    @Test
+    fun failedPublishDeletesOutputInsteadOfReportingSuccess() = runBlocking {
+        val gateway = FakeGateway().apply { publishResult = false }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                publisher(gateway) { ByteArrayInputStream(gateway.bytes.toByteArray()) }.publish(
+                    sourceFile(), "restore-item-96", "restored.txt", "text/plain",
+                    "Documents/Vaultix/"
+                ) { true }
+            }
+        }
+        assertTrue(gateway.deleted)
+        assertFalse(gateway.published)
+    }
+
     private fun publisher(gateway: FakeGateway, openInput: (String) -> java.io.InputStream) =
         JournaledMediaStorePlaintextPublisher(gateway, openInput)
 
@@ -116,6 +148,7 @@ class JournaledMediaStorePlaintextPublisherTest {
         var createdName: String? = null
         var renamedName: String? = null
         var existingName: String? = null
+        var publishResult = true
 
         override fun exists(displayName: String, relativePath: String) = displayName == existingName
 
@@ -136,8 +169,8 @@ class JournaledMediaStorePlaintextPublisherTest {
         }
 
         override fun publish(uri: String): Boolean {
-            published = true
-            return true
+            published = publishResult
+            return publishResult
         }
 
         override fun delete(uri: String): Boolean {
