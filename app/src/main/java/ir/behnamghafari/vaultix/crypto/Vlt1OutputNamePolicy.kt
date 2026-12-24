@@ -39,7 +39,7 @@ object Vlt1OutputNamePolicy {
     private fun validateName(name: String) {
         require(name.isNotBlank() && name.length <= MAX_NAME_LENGTH) { "Invalid file name" }
         require(name != "." && name != ".." && name.none {
-            it == '/' || it == '\\\\' || it.isISOControl()
+            it == '/' || it == '\\' || it.isISOControl()
         }) { "Unsafe file name" }
     }
 }
