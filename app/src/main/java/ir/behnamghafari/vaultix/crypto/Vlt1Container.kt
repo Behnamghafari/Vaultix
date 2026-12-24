@@ -233,6 +233,9 @@ class Vlt1Container(
         privateTempDirectory: File
     ): VerifiedVlt1Plaintext {
         require(encryptedSource.isFile && encryptedSource.canRead()) { "Encrypted source is not readable" }
+        require(privateTempDirectory.isDirectory && privateTempDirectory.canWrite()) {
+            "A private writable temporary directory is required"
+        }
         return FileInputStream(encryptedSource).use { input ->
             decryptToPrivateTemp(input, passwordUtf8, privateTempDirectory)
         }
@@ -248,8 +251,10 @@ class Vlt1Container(
         passwordUtf8: ByteArray,
         privateTempDirectory: File
     ): VerifiedVlt1Plaintext {
-        require(privateTempDirectory.isDirectory && privateTempDirectory.canWrite()) {
-            "A private writable temporary directory is required"
+        if (!privateTempDirectory.isDirectory || !privateTempDirectory.canWrite()) {
+            // The stream ownership contract applies even when the destination is invalid.
+            runCatching { encryptedInput.close() }
+            throw IllegalArgumentException("A private writable temporary directory is required")
         }
         val tempPlain = File(privateTempDirectory, "vaultix-${UUID.randomUUID()}.tmp")
         var key: ByteArray? = null
