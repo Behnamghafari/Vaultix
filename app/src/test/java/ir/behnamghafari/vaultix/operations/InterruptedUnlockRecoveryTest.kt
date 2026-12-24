@@ -54,6 +54,7 @@ class InterruptedUnlockRecoveryTest {
 
     private class FakeGateway : PendingMediaStoreGateway {
         var ownedPending = true
+        var inspection = ir.behnamghafari.vaultix.storage.PendingOutputInspection.OWNED_PENDING
         var deletedUri: String? = null
         override fun exists(displayName: String, relativePath: String) = false
         override fun createPending(displayName: String, mimeType: String, relativePath: String): String? = null
@@ -64,6 +65,7 @@ class InterruptedUnlockRecoveryTest {
             return true
         }
         override fun isPendingOwnedBy(uri: String, packageName: String) = ownedPending
+        override fun inspectPendingOutput(uri: String, packageName: String) = inspection
     }
 
     @Test
@@ -98,6 +100,62 @@ class InterruptedUnlockRecoveryTest {
         assertEquals(InterruptedUnlockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE, result)
         assertFalse(journal.finishCalled)
         assertEquals(null, gateway.deletedUri)
+    }
+
+    @Test
+    fun alreadyMissingExactJournaledOutputStillMakesOperationRetryable() = runBlocking {
+        val journal = FakeJournal()
+        val gateway = FakeGateway().apply {
+            inspection = ir.behnamghafari.vaultix.storage.PendingOutputInspection.MISSING
+        }
+        val recovery = InterruptedUnlockRecovery(
+            journal,
+            PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix"),
+            now = { 100L }
+        )
+
+        val result = recovery.cleanupPendingOutputAndPrepareRetry("op-1")
+
+        assertEquals(InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE, result)
+        assertEquals(null, gateway.deletedUri)
+        assertTrue(journal.finishCalled)
+        assertEquals("content://media/external/file/42", journal.finishedUri)
+    }
+
+    @Test
+    fun providerQueryFailureNeverDeletesOrClearsJournal() = runBlocking {
+        val journal = FakeJournal()
+        val gateway = FakeGateway().apply {
+            inspection = ir.behnamghafari.vaultix.storage.PendingOutputInspection.UNKNOWN
+        }
+        val recovery = InterruptedUnlockRecovery(
+            journal,
+            PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
+        )
+
+        val result = recovery.cleanupPendingOutputAndPrepareRetry("op-1")
+
+        assertEquals(InterruptedUnlockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE, result)
+        assertEquals(null, gateway.deletedUri)
+        assertFalse(journal.finishCalled)
+    }
+
+    @Test
+    fun visibleOrUnownedInspectionNeverDeletesOrClearsJournal() = runBlocking {
+        val journal = FakeJournal()
+        val gateway = FakeGateway().apply {
+            inspection = ir.behnamghafari.vaultix.storage.PendingOutputInspection.PRESENT_BUT_NOT_OWNED_OR_VISIBLE
+        }
+        val recovery = InterruptedUnlockRecovery(
+            journal,
+            PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
+        )
+
+        val result = recovery.cleanupPendingOutputAndPrepareRetry("op-1")
+
+        assertEquals(InterruptedUnlockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE, result)
+        assertEquals(null, gateway.deletedUri)
+        assertFalse(journal.finishCalled)
     }
 
     @Test
