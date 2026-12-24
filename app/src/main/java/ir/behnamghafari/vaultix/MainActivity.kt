@@ -1,6 +1,5 @@
 package ir.behnamghafari.vaultix
 
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -14,10 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -100,7 +97,6 @@ private fun VaultixHome() {
     }
 
     var selectedForEncryption by remember { mutableStateOf<SelectedDocument?>(null) }
-    var selectedForDecryption by remember { mutableStateOf<SelectedDocument?>(null) }
     var showEncryptionDialog by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
@@ -131,10 +127,6 @@ private fun VaultixHome() {
             showEncryptionDialog = true
         }
     }
-
-    val decryptPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { selectedForDecryption = retainReadPermission(it) }
 
     fun startEncryption() {
         val selected = selectedForEncryption ?: return
@@ -235,6 +227,7 @@ private fun VaultixHome() {
                 action = "CHOOSE FILE",
                 selected = selectedForEncryption?.uri?.lastPathSegment,
                 permissionRetained = selectedForEncryption?.persistedReadPermission,
+                enabled = !isEncrypting,
                 onClick = {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                         operationError = "Secure output publishing currently requires Android 10 or later."
@@ -247,10 +240,11 @@ private fun VaultixHome() {
             ActionCard(
                 title = "Decrypt a file",
                 description = "Open a Vaultix .vltx container and restore its original contents.",
-                action = "SELECT .VLTX FILE",
-                selected = selectedForDecryption?.uri?.lastPathSegment,
-                permissionRetained = selectedForDecryption?.persistedReadPermission,
-                onClick = { decryptPicker.launch(arrayOf("*/*")) }
+                action = "COMING SOON",
+                selected = null,
+                permissionRetained = null,
+                enabled = false,
+                onClick = { }
             )
 
             if (isEncrypting) {
@@ -464,6 +458,7 @@ private fun ActionCard(
     action: String,
     selected: String?,
     permissionRetained: Boolean?,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Surface(
@@ -491,6 +486,7 @@ private fun ActionCard(
             }
             Button(
                 onClick = onClick,
+                enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = VaultBlue, contentColor = VaultNavy),
                 shape = RoundedCornerShape(14.dp)
