@@ -51,7 +51,11 @@ object Vlt1MetadataCodec {
             .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
             .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(bytes)).toString()
-        val json = JSONObject(text)
+        val json = try {
+            JSONObject(text)
+        } catch (error: org.json.JSONException) {
+            throw IllegalArgumentException("Invalid or duplicate-key VLT1 metadata", error)
+        }
         val keys = json.keys().asSequence().toSet()
         require(keys == requiredKeys) { "Unsupported VLT1 metadata fields" }
         val versionValue = json.get("metadataVersion")
