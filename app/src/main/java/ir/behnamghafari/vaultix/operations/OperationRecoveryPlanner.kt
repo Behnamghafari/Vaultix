@@ -21,11 +21,13 @@ data class RecoveryEvidence(
 enum class RecoveryAction {
     RESUME_ENCRYPTION,
     RETRY_ENCRYPTION,
+    MARK_OUTPUT_VERIFIED,
     REQUEST_SOURCE_DELETION,
     RETRY_SOURCE_DELETION,
     MARK_SOURCE_REMOVED,
     RESUME_DECRYPTION,
     RETRY_DECRYPTION,
+    MARK_RESTORED_OUTPUT_VERIFIED,
     REQUEST_ENCRYPTED_SOURCE_DELETION,
     RETRY_ENCRYPTED_SOURCE_DELETION,
     MARK_ENCRYPTED_SOURCE_REMOVED,
@@ -64,7 +66,7 @@ object OperationRecoveryPlanner {
         OperationStatus.ENCRYPTION_FAILED_RETRYABLE ->
             when {
                 e.sourceExists && !e.outputExists -> RecoveryAction.RETRY_ENCRYPTION
-                e.sourceExists && e.outputCryptographicallyVerified -> RecoveryAction.REQUEST_SOURCE_DELETION
+                e.sourceExists && e.outputCryptographicallyVerified -> RecoveryAction.MARK_OUTPUT_VERIFIED
                 else -> RecoveryAction.RECOVERY_REQUIRED
             }
 
@@ -106,7 +108,7 @@ object OperationRecoveryPlanner {
             when {
                 e.sourceExists && !e.outputExists -> RecoveryAction.RETRY_DECRYPTION
                 e.sourceExists && e.outputCryptographicallyVerified ->
-                    RecoveryAction.REQUEST_ENCRYPTED_SOURCE_DELETION
+                    RecoveryAction.MARK_RESTORED_OUTPUT_VERIFIED
                 else -> RecoveryAction.RECOVERY_REQUIRED
             }
 
