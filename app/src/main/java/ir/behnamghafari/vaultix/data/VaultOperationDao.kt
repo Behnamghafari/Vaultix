@@ -90,6 +90,57 @@ abstract class VaultOperationDao {
         errorCode: String? = null
     ): Int
 
+    @Query("""
+        UPDATE vault_operation_items
+        SET originalDisplayName = :displayName,
+            mimeType = :mimeType,
+            expectedSizeBytes = :sizeBytes,
+            updatedAtEpochMs = :updatedAtEpochMs
+        WHERE id = :itemId
+          AND status = 'PROCESSING'
+          AND outputUri IS NULL
+    """)
+    abstract suspend fun updateProcessingItemSourceMetadata(
+        itemId: String, displayName: String, mimeType: String?, sizeBytes: Long, updatedAtEpochMs: Long
+    ): Int
+
+    @Transaction
+    open suspend fun beginLockOperation(operationId: String, itemId: String, now: Long): Boolean {
+        if (compareAndSetStatus(operationId, OperationStatus.PENDING, OperationStatus.ENCRYPTING, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.PENDING, OperationItemStatus.PROCESSING, now) == 1) {
+            "Lock operation item could not enter processing"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun completeLockOperation(operationId: String, itemId: String, now: Long): Boolean {
+        if (compareAndSetStatus(operationId, OperationStatus.ENCRYPTING, OperationStatus.OUTPUT_VERIFIED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.PROCESSING, OperationItemStatus.OUTPUT_VERIFIED, now) == 1) {
+            "Lock operation item could not be marked output-verified"
+        }
+        check(compareAndSetStatus(operationId, OperationStatus.OUTPUT_VERIFIED, OperationStatus.COMPLETED, now) == 1) {
+            "Lock operation could not be completed"
+        }
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.OUTPUT_VERIFIED, OperationItemStatus.COMPLETED, now) == 1) {
+            "Lock operation item could not be completed"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun failLockOperation(
+        operationId: String, itemId: String, recoveryRequired: Boolean, errorCode: String, now: Long
+    ): Boolean {
+        val operationTarget = if (recoveryRequired) OperationStatus.RECOVERY_REQUIRED else OperationStatus.ENCRYPTION_FAILED_RETRYABLE
+        val itemTarget = if (recoveryRequired) OperationItemStatus.RECOVERY_REQUIRED else OperationItemStatus.FAILED_RETRYABLE
+        if (compareAndSetStatus(operationId, OperationStatus.ENCRYPTING, operationTarget, now, errorCode) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.PROCESSING, itemTarget, now, errorCode) == 1) {
+            "Lock operation item failure state could not be persisted"
+        }
+        return true
+    }
+
     @Query("SELECT * FROM vault_operations WHERE status = 'RECOVERY_REQUIRED' ORDER BY updatedAtEpochMs")
     abstract suspend fun getOperationsRequiringRecovery(): List<VaultOperationEntity>
 }
