@@ -1,6 +1,7 @@
 package ir.behnamghafari.vaultix.data
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import ir.behnamghafari.vaultix.operations.OperationItemStatus
@@ -17,7 +18,18 @@ data class VaultOperationEntity(
     val errorCode: String? = null
 )
 
-@Entity(tableName = "vault_operation_items", indices = [Index("operationId"), Index("status")])
+@Entity(
+    tableName = "vault_operation_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = VaultOperationEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["operationId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("operationId"), Index("status")]
+)
 data class VaultOperationItemEntity(
     @PrimaryKey val id: String,
     val operationId: String,
