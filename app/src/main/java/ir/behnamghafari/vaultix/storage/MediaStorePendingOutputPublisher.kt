@@ -70,7 +70,24 @@ class MediaStorePendingOutputPublisher(
 }
 
 /** Small seam for deterministic transaction tests without Android framework mocks. */
+enum class PendingOutputInspection {
+    OWNED_PENDING,
+    MISSING,
+    PRESENT_BUT_NOT_OWNED_OR_VISIBLE,
+    UNKNOWN
+}
+
 interface PendingMediaStoreGateway {
+    /**
+     * Distinguishes confirmed absence from an existing unsafe row and provider/query failure.
+     * Implementations must return MISSING only after a successful query with zero rows.
+     */
+    fun inspectPendingOutput(uri: String, packageName: String): PendingOutputInspection =
+        if (isPendingOwnedBy(uri, packageName)) {
+            PendingOutputInspection.OWNED_PENDING
+        } else {
+            PendingOutputInspection.UNKNOWN
+        }
     fun exists(displayName: String, relativePath: String): Boolean
     fun createPending(displayName: String, mimeType: String, relativePath: String): String?
     fun openOutput(uri: String): OutputStream?
@@ -181,6 +198,39 @@ class ContentResolverPendingMediaStoreGateway(
                 Uri.withAppendedPath(collection, id.toString()).toString()
             }
         }.getOrNull()
+    }
+
+    override fun inspectPendingOutput(uri: String, packageName: String): PendingOutputInspection {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || packageName != this.packageName) {
+            return PendingOutputInspection.UNKNOWN
+        }
+        val projection = arrayOf(
+            MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME
+        )
+        return try {
+            val cursor = contentResolver.query(Uri.parse(uri), projection, null, null, null)
+                ?: return PendingOutputInspection.UNKNOWN
+            cursor.use {
+                if (!it.moveToFirst()) return PendingOutputInspection.MISSING
+                val pendingIndex = it.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                val ownerIndex = it.getColumnIndex(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+                if (pendingIndex < 0 || ownerIndex < 0) {
+                    PendingOutputInspection.UNKNOWN
+                } else if (it.getInt(pendingIndex) == 1 &&
+                    it.getString(ownerIndex) == this.packageName
+                ) {
+                    if (it.moveToNext()) PendingOutputInspection.UNKNOWN
+                    else PendingOutputInspection.OWNED_PENDING
+                } else {
+                    PendingOutputInspection.PRESENT_BUT_NOT_OWNED_OR_VISIBLE
+                }
+            }
+        } catch (_: SecurityException) {
+            PendingOutputInspection.UNKNOWN
+        } catch (_: RuntimeException) {
+            PendingOutputInspection.UNKNOWN
+        }
     }
 
     override fun isPendingOwnedBy(uri: String, packageName: String): Boolean {
