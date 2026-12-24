@@ -14,6 +14,7 @@ import ir.behnamghafari.vaultix.storage.ContentResolverPendingMediaStoreGateway
 import ir.behnamghafari.vaultix.storage.ContentResolverPrivateSourceStager
 import ir.behnamghafari.vaultix.storage.JournaledMediaStorePendingOutputPublisher
 import ir.behnamghafari.vaultix.storage.PendingMediaStoreGateway
+import ir.behnamghafari.vaultix.storage.MediaStoreInputPolicy
 import ir.behnamghafari.vaultix.storage.Vlt1ContentResolverOutputVerifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -59,11 +60,16 @@ class VaultOperationCoordinator(
         sourceUri: Uri,
         passwordUtf8: ByteArray
     ): EncryptedOperationResult = withContext(Dispatchers.IO) {
-        require(sourceUri.scheme.equals("content", ignoreCase = true)) {
-            "A content URI from the Android document picker is required"
+        require(MediaStoreInputPolicy.isValidContentUri(sourceUri.toString())) {
+            "A valid content URI from the Android document picker is required"
         }
         val password = passwordUtf8.copyOf()
-        Vlt1PasswordPolicy.requireValid(password)
+        try {
+            Vlt1PasswordPolicy.requireValid(password)
+        } catch (failure: Throwable) {
+            password.fill(0)
+            throw failure
+        }
 
         val now = System.currentTimeMillis()
         val operationId = UUID.randomUUID().toString()
