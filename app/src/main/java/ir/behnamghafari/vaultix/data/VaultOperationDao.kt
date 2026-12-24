@@ -301,6 +301,87 @@ abstract class VaultOperationDao {
     """)
     abstract suspend fun getRecoveryRequiredUnlockOperations(): List<VaultOperationEntity>
 
+
+    @Transaction
+    open suspend fun finishPendingLockCleanup(
+        operationId: String, itemId: String, expectedOutputUri: String, now: Long
+    ): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.LOCK ||
+            operation.status != OperationStatus.ENCRYPTING ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.PROCESSING ||
+            item.outputUri != expectedOutputUri
+        ) return false
+        if (clearPendingLockOutputUri(itemId, expectedOutputUri, now) != 1) return false
+        check(compareAndSetStatus(
+            operationId, OperationStatus.ENCRYPTING,
+            OperationStatus.ENCRYPTION_FAILED_RETRYABLE, now,
+            "INTERRUPTED_PENDING_OUTPUT_CLEANED"
+        ) == 1) { "Lock operation recovery state changed unexpectedly" }
+        check(compareAndSetItemStatus(
+            itemId, OperationItemStatus.PROCESSING,
+            OperationItemStatus.FAILED_RETRYABLE, now,
+            "INTERRUPTED_PENDING_OUTPUT_CLEANED"
+        ) == 1) { "Lock item recovery state changed unexpectedly" }
+        return true
+    }
+
+    @Transaction
+    open suspend fun finishRecoveryRequiredLockCleanup(
+        operationId: String, itemId: String, expectedOutputUri: String, now: Long
+    ): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.LOCK ||
+            operation.status != OperationStatus.RECOVERY_REQUIRED ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.RECOVERY_REQUIRED ||
+            item.outputUri != expectedOutputUri
+        ) return false
+        if (clearRecoveryRequiredLockOutputUri(itemId, expectedOutputUri, now) != 1) return false
+        check(compareAndSetStatus(
+            operationId, OperationStatus.RECOVERY_REQUIRED,
+            OperationStatus.ENCRYPTION_FAILED_RETRYABLE, now,
+            "RECOVERY_REQUIRED_OUTPUT_RECONCILED"
+        ) == 1) { "Recovery-required lock state changed unexpectedly" }
+        check(compareAndSetItemStatus(
+            itemId, OperationItemStatus.RECOVERY_REQUIRED,
+            OperationItemStatus.FAILED_RETRYABLE, now,
+            "RECOVERY_REQUIRED_OUTPUT_RECONCILED"
+        ) == 1) { "Recovery-required lock item state changed unexpectedly" }
+        return true
+    }
+
+    @Query("""
+        UPDATE vault_operation_items
+        SET outputUri = NULL, updatedAtEpochMs = :now, errorCode = NULL
+        WHERE id = :itemId AND outputUri = :expectedOutputUri AND status = 'PROCESSING'
+    """)
+    abstract suspend fun clearPendingLockOutputUri(itemId: String, expectedOutputUri: String, now: Long): Int
+
+    @Query("""
+        UPDATE vault_operation_items
+        SET outputUri = NULL, updatedAtEpochMs = :now, errorCode = NULL
+        WHERE id = :itemId AND outputUri = :expectedOutputUri AND status = 'RECOVERY_REQUIRED'
+    """)
+    abstract suspend fun clearRecoveryRequiredLockOutputUri(itemId: String, expectedOutputUri: String, now: Long): Int
+
+    @Query("""
+        SELECT * FROM vault_operations
+        WHERE type = 'LOCK' AND status = 'ENCRYPTING'
+        ORDER BY updatedAtEpochMs
+    """)
+    abstract suspend fun getInterruptedLockOperations(): List<VaultOperationEntity>
+
+    @Query("""
+        SELECT * FROM vault_operations
+        WHERE type = 'LOCK' AND status = 'RECOVERY_REQUIRED'
+        ORDER BY updatedAtEpochMs
+    """)
+    abstract suspend fun getRecoveryRequiredLockOperations(): List<VaultOperationEntity>
+
     @Query("SELECT * FROM vault_operations WHERE status = 'RECOVERY_REQUIRED' ORDER BY updatedAtEpochMs")
     abstract suspend fun getOperationsRequiringRecovery(): List<VaultOperationEntity>
 }
