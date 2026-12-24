@@ -15,6 +15,12 @@ interface InterruptedUnlockRecoveryJournal {
         expectedOutputUri: String,
         now: Long
     ): Boolean
+    suspend fun finishRecoveryRequiredUnlockCleanup(
+        operationId: String,
+        itemId: String,
+        expectedOutputUri: String,
+        now: Long
+    ): Boolean
 }
 
 class RoomInterruptedUnlockRecoveryJournal(
@@ -28,6 +34,13 @@ class RoomInterruptedUnlockRecoveryJournal(
         expectedOutputUri: String,
         now: Long
     ) = dao.finishPendingUnlockCleanup(operationId, itemId, expectedOutputUri, now)
+
+    override suspend fun finishRecoveryRequiredUnlockCleanup(
+        operationId: String,
+        itemId: String,
+        expectedOutputUri: String,
+        now: Long
+    ) = dao.finishRecoveryRequiredUnlockCleanup(operationId, itemId, expectedOutputUri, now)
 }
 
 /**
@@ -40,6 +53,42 @@ class InterruptedUnlockRecovery(
     private val pendingOutputRecovery: PendingMediaStoreRecovery,
     private val now: () -> Long = System::currentTimeMillis
 ) {
+    suspend fun cleanupRecoveryRequiredUnlockAndPrepareRetry(
+        operationId: String
+    ): InterruptedUnlockRecoveryResult {
+        val operation = journal.getOperation(operationId)
+            ?: return InterruptedUnlockRecoveryResult.OPERATION_NOT_FOUND
+        if (operation.type != OperationType.UNLOCK ||
+            operation.status != OperationStatus.RECOVERY_REQUIRED
+        ) return InterruptedUnlockRecoveryResult.NOT_A_RECOVERY_REQUIRED_UNLOCK
+
+        val items = journal.getItems(operationId)
+        if (items.size != 1) return InterruptedUnlockRecoveryResult.UNSUPPORTED_ITEM_COUNT
+        val item = items.single()
+        if (item.status != OperationItemStatus.RECOVERY_REQUIRED) {
+            return InterruptedUnlockRecoveryResult.ITEM_NOT_RECOVERY_REQUIRED
+        }
+        val exactOutputUri = item.outputUri
+            ?: return InterruptedUnlockRecoveryResult.NO_JOURNALED_OUTPUT
+
+        val cleanup = pendingOutputRecovery.reconcileJournaledPendingOutput(exactOutputUri)
+        if (cleanup == ir.behnamghafari.vaultix.storage.JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN) {
+            return InterruptedUnlockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE
+        }
+
+        val persisted = journal.finishRecoveryRequiredUnlockCleanup(
+            operationId = operationId,
+            itemId = item.id,
+            expectedOutputUri = exactOutputUri,
+            now = now()
+        )
+        return if (persisted) {
+            InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE
+        } else {
+            InterruptedUnlockRecoveryResult.JOURNAL_CHANGED
+        }
+    }
+
     suspend fun cleanupPendingOutputAndPrepareRetry(operationId: String): InterruptedUnlockRecoveryResult {
         val operation = journal.getOperation(operationId)
             ?: return InterruptedUnlockRecoveryResult.OPERATION_NOT_FOUND
@@ -79,8 +128,10 @@ enum class InterruptedUnlockRecoveryResult {
     CLEANED_AND_RETRYABLE,
     OPERATION_NOT_FOUND,
     NOT_AN_INTERRUPTED_UNLOCK,
+    NOT_A_RECOVERY_REQUIRED_UNLOCK,
     UNSUPPORTED_ITEM_COUNT,
     ITEM_NOT_PROCESSING,
+    ITEM_NOT_RECOVERY_REQUIRED,
     NO_JOURNALED_OUTPUT,
     OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE,
     JOURNAL_CHANGED
