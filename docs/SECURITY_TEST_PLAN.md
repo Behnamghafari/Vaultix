@@ -12,7 +12,9 @@ These tests are release blockers for the cryptographic core. Unit tests must run
 
 ## Cryptographic correctness
 - Deterministic test vectors for Argon2id parameters and derived key.
-- Deterministic test vectors for nonce and AAD construction.
+- Deterministic test vectors for nonce and AAD construction, including big-endian payload indices and the reserved metadata nonce.
+- Reject every negative payload record index; only the all-ones 32-bit value is reserved for metadata.
+- Enforce plaintext chunk bounds before encryption and ciphertext-plus-tag bounds before decryption.
 - Correct password decrypts byte-for-byte.
 - Wrong password fails authentication.
 - Single-bit mutation in fixed header, metadata ciphertext, every payload region, record header, and tag fails.
