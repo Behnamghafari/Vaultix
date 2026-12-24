@@ -17,21 +17,29 @@ object Vlt1AesGcm {
     const val NONCE_SIZE_BYTES = 12
     const val RECORD_HEADER_SIZE = 9
     const val METADATA_NONCE_INDEX = -1 // unsigned 0xFFFFFFFF, reserved for metadata
+    const val MAX_PAYLOAD_RECORD_INDEX = 0xFFFF_FFFEL
 
     fun metadataNonce(noncePrefix: ByteArray): ByteArray =
         nonceFor(noncePrefix, METADATA_NONCE_INDEX)
 
-    fun payloadNonce(noncePrefix: ByteArray, recordIndex: Int): ByteArray {
-        require(recordIndex >= 0) { "Payload record index must be non-negative" }
-        return nonceFor(noncePrefix, recordIndex)
+    /**
+     * Encodes an unsigned 32-bit payload record index. Long is intentional:
+     * Kotlin Int cannot represent the upper half of the VLT1 wire range.
+     * 0xFFFFFFFF is reserved for metadata and is therefore never accepted here.
+     */
+    fun payloadNonce(noncePrefix: ByteArray, recordIndex: Long): ByteArray {
+        require(recordIndex in 0L..MAX_PAYLOAD_RECORD_INDEX) {
+            "Payload record index is outside the available unsigned 32-bit range"
+        }
+        return nonceFor(noncePrefix, recordIndex.toInt())
     }
 
-    private fun nonceFor(noncePrefix: ByteArray, index: Int): ByteArray {
+    private fun nonceFor(noncePrefix: ByteArray, indexBits: Int): ByteArray {
         require(noncePrefix.size == Vlt1Header.NONCE_PREFIX_SIZE) { "Nonce prefix must be 8 bytes" }
         return ByteBuffer.allocate(NONCE_SIZE_BYTES)
             .order(ByteOrder.BIG_ENDIAN)
             .put(noncePrefix)
-            .putInt(index)
+            .putInt(indexBits)
             .array()
     }
 
