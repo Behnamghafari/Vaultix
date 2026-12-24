@@ -22,7 +22,7 @@ object Vlt1AesGcm {
         nonceFor(noncePrefix, METADATA_NONCE_INDEX)
 
     fun payloadNonce(noncePrefix: ByteArray, recordIndex: Int): ByteArray {
-        require(recordIndex != METADATA_NONCE_INDEX) { "Metadata nonce index is reserved" }
+        require(recordIndex >= 0) { "Payload record index must be non-negative" }
         return nonceFor(noncePrefix, recordIndex)
     }
 
@@ -73,7 +73,12 @@ object Vlt1AesGcm {
     ): ByteArray {
         require(key.size == 32) { "VLT1 requires a 256-bit AES key" }
         require(nonce.size == NONCE_SIZE_BYTES) { "GCM nonce must be 12 bytes" }
-        require(input.size <= Vlt1Header.MAX_CHUNK_SIZE + TAG_SIZE_BYTES) {
+        val maximumInputSize = if (mode == Cipher.ENCRYPT_MODE) {
+            Vlt1Header.MAX_CHUNK_SIZE
+        } else {
+            Vlt1Header.MAX_CHUNK_SIZE + TAG_SIZE_BYTES
+        }
+        require(input.size <= maximumInputSize) {
             "Record exceeds the maximum bounded payload size"
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
