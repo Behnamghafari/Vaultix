@@ -138,7 +138,7 @@ class MediaStorePendingOutputPublisherTest {
 
         override fun exists(displayName: String, relativePath: String) = existing
 
-        override fun createPending(displayName: String, mimeType: String, relativePath): String {
+        override fun createPending(displayName: String, mimeType: String, relativePath: String): String {
             createCalls++
             return URI
         }
