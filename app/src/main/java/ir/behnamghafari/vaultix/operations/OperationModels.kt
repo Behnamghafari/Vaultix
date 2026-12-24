@@ -1,0 +1,28 @@
+package ir.behnamghafari.vaultix.operations
+
+enum class OperationType { LOCK, UNLOCK }
+
+enum class OperationStatus {
+    PENDING,
+    ENCRYPTING,
+    OUTPUT_VERIFIED,
+    SOURCE_DELETE_REQUESTED,
+    SOURCE_REMOVED,
+    DECRYPTING,
+    RESTORED_OUTPUT_VERIFIED,
+    ENCRYPTED_SOURCE_DELETE_REQUESTED,
+    ENCRYPTED_SOURCE_REMOVED,
+    COMPLETED,
+    FAILED_RETRYABLE,
+    RECOVERY_REQUIRED
+}
+
+enum class OperationItemStatus {
+    PENDING,
+    PROCESSING,
+    OUTPUT_VERIFIED,
+    SOURCE_REMOVED,
+    COMPLETED,
+    FAILED_RETRYABLE,
+    RECOVERY_REQUIRED
+}
