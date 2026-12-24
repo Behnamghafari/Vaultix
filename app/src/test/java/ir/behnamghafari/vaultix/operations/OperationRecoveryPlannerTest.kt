@@ -153,6 +153,40 @@ class OperationRecoveryPlannerTest {
         )
     }
 
+
+    @Test fun interruptedUnlockCleansOnlyTheJournaledPendingOutputBeforeRetry() {
+        assertEquals(
+            RecoveryAction.CLEANUP_PENDING_OUTPUT_AND_RETRY_DECRYPTION,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.DECRYPTING,
+                sourceAndPendingOutput
+            )
+        )
+    }
+
+    @Test fun interruptedUnlockWithVisibleUnverifiedOutputRequiresManualRecovery() {
+        assertEquals(
+            RecoveryAction.RECOVERY_REQUIRED,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.DECRYPTING,
+                sourceAndUnverifiedOutput
+            )
+        )
+    }
+
+    @Test fun interruptedUnlockWithoutOutputCanRetryFromEncryptedSource() {
+        assertEquals(
+            RecoveryAction.RETRY_DECRYPTION,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.DECRYPTING,
+                sourceAndNoOutput
+            )
+        )
+    }
+
     @Test fun unlockRetriesDecryptionOnlyWhenEncryptedSourceExistsAndNoOutputExists() {
         assertEquals(
             RecoveryAction.RETRY_DECRYPTION,
