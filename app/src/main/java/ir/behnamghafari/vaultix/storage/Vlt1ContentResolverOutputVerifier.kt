@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import ir.behnamghafari.vaultix.crypto.Vlt1Container
 import java.io.File
+import java.io.InputStream
 
 /**
  * Reopens a SAF/content URI and authenticates the complete VLT1 container.
@@ -12,17 +13,28 @@ import java.io.File
  * in the supplied private app directory and is deleted before this method returns.
  */
 class Vlt1ContentResolverOutputVerifier(
-    private val contentResolver: ContentResolver,
+    private val openInputStream: (String) -> InputStream?,
     private val container: Vlt1Container,
     private val privateTempDirectory: File
 ) : StorageOutputVerifier {
 
+    constructor(
+        contentResolver: ContentResolver,
+        container: Vlt1Container,
+        privateTempDirectory: File
+    ) : this(
+        openInputStream = { outputUri ->
+            contentResolver.openInputStream(Uri.parse(outputUri))
+        },
+        container = container,
+        privateTempDirectory = privateTempDirectory
+    )
+
     override fun verify(outputUri: String, passwordUtf8: ByteArray): Boolean {
         if (!privateTempDirectory.isDirectory || !privateTempDirectory.canWrite()) return false
 
-        val parsedUri = runCatching { Uri.parse(outputUri) }.getOrNull() ?: return false
         val input = try {
-            contentResolver.openInputStream(parsedUri) ?: return false
+            openInputStream(outputUri) ?: return false
         } catch (_: Exception) {
             return false
         }
