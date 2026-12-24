@@ -87,10 +87,14 @@ object Vlt1MetadataCodec {
     private fun validate(metadata: Vlt1Metadata) {
         val name = metadata.originalDisplayName
         require(name.isNotBlank() && name.length <= 255) { "Invalid original display name" }
-        require(name != "." && name != ".." && name.none { it == '/' || it == '\\' || it == '\u0000' }) {
+        require(name != "." && name != ".." && name.none {
+            it == '/' || it == '\\\\' || it == '\\u0000' || it.isISOControl()
+        }) {
             "Unsafe original display name"
         }
-        require(metadata.mimeType == null || metadata.mimeType.length <= 255) { "Invalid MIME type" }
+        require(metadata.mimeType == null || (
+            metadata.mimeType.length <= 255 && metadata.mimeType.none { it.isWhitespace() || it.isISOControl() }
+        )) { "Invalid MIME type" }
         require(metadata.originalSizeBytes >= 0) { "Invalid original file size" }
         require(metadata.originalModifiedTimeMillis == null || metadata.originalModifiedTimeMillis >= 0) {
             "Invalid original modified time"
