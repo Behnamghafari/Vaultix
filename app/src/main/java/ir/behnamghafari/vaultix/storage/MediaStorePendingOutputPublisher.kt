@@ -1,0 +1,135 @@
+package ir.behnamghafari.vaultix.storage
+
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+
+/**
+ * MediaStore transaction for publishing an already encrypted VLT1 file.
+ *
+ * The row remains IS_PENDING=1 while bytes are copied and authenticated. It becomes
+ * visible only after the verifier has reopened the exact MediaStore URI and validated
+ * the complete VLT1 container. A newly inserted row is addressed by URI, so an existing
+ * row is never opened for replacement. A preflight name check rejects ordinary
+ * collisions; MediaStore does not provide a portable unique-name constraint, so a
+ * concurrent creator may still produce a second row with the same display name.
+ *
+ * This API is available only on Android 10+. SAF document providers require a separate
+ * provider-specific transaction and are deliberately not routed through this class.
+ */
+class MediaStorePendingOutputPublisher(
+    private val gateway: PendingMediaStoreGateway
+) {
+    fun publish(
+        encryptedSource: File,
+        displayName: String,
+        mimeType: String,
+        relativePath: String,
+        passwordUtf8: ByteArray,
+        verifier: StorageOutputVerifier
+    ): String {
+        require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "Pending MediaStore publication requires Android 10 or newer"
+        }
+        require(encryptedSource.isFile && encryptedSource.canRead()) {
+            "Encrypted source is not readable"
+        }
+        require(displayName.isNotBlank() && displayName.length <= 255 &&
+            displayName.none { it == '/' || it == '\\\\' || it == '\u0000' }) {
+            "Invalid output display name"
+        }
+        require(mimeType.isNotBlank() && mimeType.length <= 255) { "Invalid MIME type" }
+        require(isSafeRelativePath(relativePath)) { "Invalid MediaStore relative path" }
+        require(!gateway.exists(displayName, relativePath)) {
+            "An item with this name already exists in the destination"
+        }
+
+        val uri = gateway.createPending(displayName, mimeType, relativePath)
+            ?: throw IllegalStateException("MediaStore did not create a pending output")
+        var published = false
+        try {
+            gateway.openOutput(uri)?.use { output ->
+                encryptedSource.inputStream().use { input -> input.copyTo(output) }
+                output.flush()
+            } ?: throw IllegalStateException("MediaStore output stream is unavailable")
+
+            require(verifier.verify(uri, passwordUtf8)) {
+                "MediaStore output failed VLT1 authentication"
+            }
+            check(gateway.publish(uri)) {
+                "MediaStore could not make the verified output visible"
+            }
+            published = true
+            return uri
+        } finally {
+            if (!published) runCatching { gateway.delete(uri) }
+        }
+    }
+
+    private fun isSafeRelativePath(path: String): Boolean {
+        if (path.isBlank() || path.startsWith('/') || path.startsWith('\\\\')) return false
+        if (path.contains('\\u0000') || path.contains('\\\\')) return false
+        val segments = path.split('/').filter { it.isNotEmpty() }
+        return segments.isNotEmpty() && segments.none { it == "." || it == ".." }
+    }
+}
+
+/** Small seam for deterministic transaction tests without Android framework mocks. */
+interface PendingMediaStoreGateway {
+    fun exists(displayName: String, relativePath: String): Boolean
+    fun createPending(displayName: String, mimeType: String, relativePath: String): String?
+    fun openOutput(uri: String): OutputStream?
+    fun publish(uri: String): Boolean
+    fun delete(uri: String): Boolean
+}
+
+/** Android MediaStore implementation. */
+class ContentResolverPendingMediaStoreGateway(
+    private val contentResolver: ContentResolver
+) : PendingMediaStoreGateway {
+    private val collection: Uri
+        get() = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+    override fun exists(displayName: String, relativePath: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val projection = arrayOf(MediaStore.MediaColumns._ID)
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
+        return contentResolver.query(
+            collection, projection, selection, arrayOf(displayName, relativePath), null
+        )?.use { it.moveToFirst() } ?: false
+    }
+
+    override fun createPending(
+        displayName: String,
+        mimeType: String,
+        relativePath: String
+    ): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        return contentResolver.insert(collection, values)?.toString()
+    }
+
+    override fun openOutput(uri: String): OutputStream? =
+        contentResolver.openOutputStream(Uri.parse(uri), "w")
+
+    override fun publish(uri: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.IS_PENDING, 0)
+        }
+        return contentResolver.update(Uri.parse(uri), values, null, null) == 1
+    }
+
+    override fun delete(uri: String): Boolean =
+        contentResolver.delete(Uri.parse(uri), null, null) == 1
+}
