@@ -97,7 +97,7 @@ class Vlt1AesGcmTest {
         val first = Vlt1AesGcm.metadataAad(header, 64)
         val second = Vlt1AesGcm.metadataAad(header, 65)
         assertNotEquals(first.toList(), second.toList())
-        assertEquals(64, ByteBuffer.wrap(first, header.size, 4).int)
+        assertEquals(64, ByteBuffer.wrap(first, header.size, 4).getInt())
     }
 
     @Test
