@@ -41,11 +41,22 @@ class PendingMediaStoreOrphanRecoveryTest {
         val recovery = PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
         val itemId = "operation-item-42"
 
-        assertTrue(recovery.cleanupUnjournaledPendingOutput(itemId, "Documents/Vaultix"))
+        assertTrue(recovery.cleanupUnjournaledPendingOutput(itemId, "Documents/Vaultix/"))
         assertEquals(MediaStoreRecoveryMarker.forOperationItem(itemId), gateway.foundName)
-        assertEquals("Documents/Vaultix", gateway.foundPath)
+        assertEquals("Documents/Vaultix/", gateway.foundPath)
         assertEquals("ir.behnamghafari.vaultix", gateway.foundPackage)
         assertEquals(gateway.foundUri, gateway.deletedUri)
+    }
+
+    @Test
+    fun rejectsUnsafePathsAndOversizedIdsBeforeProviderAccess() {
+        val gateway = FakeGateway()
+        val recovery = PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
+
+        assertFalse(recovery.cleanupUnjournaledPendingOutput("item-1", "../Documents/"))
+        assertFalse(recovery.cleanupUnjournaledPendingOutput("x".repeat(257), "Documents/Vaultix/"))
+        assertEquals(null, gateway.foundName)
+        assertEquals(null, gateway.deletedUri)
     }
 
     @Test
@@ -53,7 +64,7 @@ class PendingMediaStoreOrphanRecoveryTest {
         val gateway = FakeGateway().apply { foundUri = null }
         val recovery = PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
 
-        assertFalse(recovery.cleanupUnjournaledPendingOutput("item-1", "Documents/Vaultix"))
+        assertFalse(recovery.cleanupUnjournaledPendingOutput("item-1", "Documents/Vaultix/"))
         assertEquals(null, gateway.deletedUri)
     }
 
@@ -62,7 +73,7 @@ class PendingMediaStoreOrphanRecoveryTest {
         val gateway = FakeGateway().apply { ownedPending = false }
         val recovery = PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
 
-        assertFalse(recovery.cleanupUnjournaledPendingOutput("item-1", "Documents/Vaultix"))
+        assertFalse(recovery.cleanupUnjournaledPendingOutput("item-1", "Documents/Vaultix/"))
         assertEquals(null, gateway.deletedUri)
     }
 }

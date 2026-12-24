@@ -33,9 +33,12 @@ class MediaStoreRecoveryMarkerTest {
     }
 
     @Test
-    fun blankItemIdIsRejected() {
+    fun blankOrOversizedItemIdIsRejected() {
         assertThrows(IllegalArgumentException::class.java) {
             MediaStoreRecoveryMarker.forOperationItem("  ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            MediaStoreRecoveryMarker.forOperationItem("x".repeat(257))
         }
     }
 }
