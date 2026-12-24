@@ -39,6 +39,8 @@ restored content against authenticated source metadata and expected digest.
 4. Ask this planner for a decision.
 5. Persist the exact next checkpoint with a compare-and-set update. When a running crypto
    stage discovers a verified output, persist its verified checkpoint before requesting deletion.
+   If reconciliation discovers that a source is already absent at an earlier checkpoint, persist
+   any skipped journal checkpoints in legal order using compare-and-set; do not bypass the state machine.
 6. Perform only the returned idempotent action through the storage transaction coordinator.
 7. Reinspect actual files and persist the resulting state.
 8. Keep both copies whenever permission, verification, or deletion outcome is uncertain.
