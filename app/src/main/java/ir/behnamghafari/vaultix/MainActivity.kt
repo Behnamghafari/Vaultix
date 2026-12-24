@@ -1,8 +1,11 @@
 package ir.behnamghafari.vaultix
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,13 +17,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,6 +45,7 @@ private val VaultNavy = Color(0xFF071426)
 private val VaultPanel = Color(0xFF10243D)
 private val VaultBlue = Color(0xFF19B7FF)
 private val VaultSilver = Color(0xFFD8E2EF)
+private val VaultMuted = Color(0xFF91A4BA)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,90 +69,160 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun VaultixHome() {
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VaultNavy
-    ) {
+    var selectedForEncryption by remember { mutableStateOf<Uri?>(null) }
+    var selectedForDecryption by remember { mutableStateOf<Uri?>(null) }
+
+    val encryptPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { selectedForEncryption = it }
+
+    val decryptPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { selectedForDecryption = it }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = VaultNavy) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(VaultNavy)
-                .padding(horizontal = 24.dp, vertical = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Spacer(Modifier.height(36.dp))
-            Box(
-                modifier = Modifier
-                    .size(104.dp)
-                    .background(VaultPanel, CircleShape),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("⬡", color = VaultBlue, fontSize = 66.sp, fontWeight = FontWeight.Light)
-                Text("✓", color = VaultSilver, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Vaultix", color = VaultSilver, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+                    Text("YOUR FILES. YOUR PRIVACY.", color = VaultBlue, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .background(VaultPanel, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("⬡", color = VaultBlue, fontSize = 37.sp)
+                    Text("✓", color = VaultSilver, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
             }
-            Spacer(Modifier.height(22.dp))
-            Text(
-                text = "Vaultix",
-                color = VaultSilver,
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.5.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Your Files. Your Privacy.",
-                color = VaultBlue,
-                fontSize = 14.sp,
-                letterSpacing = 1.sp
-            )
-            Spacer(Modifier.height(52.dp))
+
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = VaultPanel,
                 shape = RoundedCornerShape(24.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(9.dp)
+                                .background(VaultBlue, CircleShape)
+                        )
+                        Text("  OFFLINE PROTECTION", color = VaultBlue, fontSize = 11.sp, letterSpacing = 1.sp)
+                    }
                     Text(
-                        text = "Your private space",
+                        "Your private vault",
                         color = Color.White,
-                        fontSize = 20.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "The secure file engine is being prepared. Your original files will never be removed before the encrypted copy is fully verified.",
-                        color = VaultSilver.copy(alpha = 0.78f),
+                        "Encrypt files before sharing or keep them protected on your device.",
+                        color = VaultMuted,
                         fontSize = 14.sp,
                         lineHeight = 21.sp
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .background(VaultBlue, CircleShape)
-                        )
-                        Text(
-                            text = "Offline mode · No account · No cloud",
-                            color = VaultBlue,
-                            fontSize = 12.sp
-                        )
-                    }
+                    Text(
+                        "No account  •  No cloud  •  Your files stay yours",
+                        color = VaultSilver.copy(alpha = 0.78f),
+                        fontSize = 11.sp
+                    )
                 }
             }
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = "SECURITY FIRST  •  BUILT FOR ANDROID",
+
+            Text("FILE SECURITY", color = VaultMuted, fontSize = 11.sp, letterSpacing = 1.4.sp)
+
+            ActionCard(
+                title = "Encrypt a file",
+                description = "Create a protected .vltx copy of a document, photo or archive.",
+                action = "CHOOSE FILE",
+                selected = selectedForEncryption?.lastPathSegment,
+                onClick = { encryptPicker.launch(arrayOf("*/*")) }
+            )
+
+            ActionCard(
+                title = "Decrypt a file",
+                description = "Open a Vaultix .vltx container and restore its original contents.",
+                action = "SELECT .VLTX FILE",
+                selected = selectedForDecryption?.lastPathSegment,
+                onClick = { decryptPicker.launch(arrayOf("*/*")) }
+            )
+
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = VaultSilver.copy(alpha = 0.48f),
-                fontSize = 10.sp,
-                letterSpacing = 1.2.sp,
+                color = VaultPanel.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Text("RECENT ACTIVITY", color = VaultSilver, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Your completed operations will appear here.",
+                        color = VaultMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            Text(
+                "SECURITY FIRST  •  BUILT FOR ANDROID",
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                color = VaultMuted.copy(alpha = 0.65f),
+                fontSize = 9.sp,
+                letterSpacing = 1.1.sp,
                 textAlign = TextAlign.Center
             )
+        }
+    }
+}
+
+@Composable
+private fun ActionCard(
+    title: String,
+    description: String,
+    action: String,
+    selected: String?,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = VaultPanel,
+        shape = RoundedCornerShape(22.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(description, color = VaultMuted, fontSize = 13.sp, lineHeight = 19.sp)
+            if (selected != null) {
+                Text("Selected: $selected", color = VaultBlue, fontSize = 11.sp, maxLines = 2)
+            }
+            Button(
+                onClick = onClick,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = VaultBlue, contentColor = VaultNavy),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text(action, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+            }
         }
     }
 }
