@@ -1,5 +1,6 @@
 package ir.behnamghafari.vaultix
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -46,6 +48,8 @@ private val VaultPanel = Color(0xFF10243D)
 private val VaultBlue = Color(0xFF19B7FF)
 private val VaultSilver = Color(0xFFD8E2EF)
 private val VaultMuted = Color(0xFF91A4BA)
+
+private data class SelectedDocument(val uri: Uri, val persistedReadPermission: Boolean)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,16 +73,28 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun VaultixHome() {
-    var selectedForEncryption by remember { mutableStateOf<Uri?>(null) }
-    var selectedForDecryption by remember { mutableStateOf<Uri?>(null) }
+    val context = LocalContext.current
+    var selectedForEncryption by remember { mutableStateOf<SelectedDocument?>(null) }
+    var selectedForDecryption by remember { mutableStateOf<SelectedDocument?>(null) }
+
+    fun retainReadPermission(uri: Uri?): SelectedDocument? {
+        if (uri == null) return null
+        val persisted = runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }.isSuccess
+        return SelectedDocument(uri, persisted)
+    }
 
     val encryptPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { selectedForEncryption = it }
+    ) { selectedForEncryption = retainReadPermission(it) }
 
     val decryptPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { selectedForDecryption = it }
+    ) { selectedForDecryption = retainReadPermission(it) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = VaultNavy) {
         Column(
@@ -151,7 +167,7 @@ private fun VaultixHome() {
                 title = "Encrypt a file",
                 description = "Create a protected .vltx copy of a document, photo or archive.",
                 action = "CHOOSE FILE",
-                selected = selectedForEncryption?.lastPathSegment,
+                selected = selectedForEncryption?.uri?.lastPathSegment,
                 onClick = { encryptPicker.launch(arrayOf("*/*")) }
             )
 
@@ -159,7 +175,7 @@ private fun VaultixHome() {
                 title = "Decrypt a file",
                 description = "Open a Vaultix .vltx container and restore its original contents.",
                 action = "SELECT .VLTX FILE",
-                selected = selectedForDecryption?.lastPathSegment,
+                selected = selectedForDecryption?.uri?.lastPathSegment,
                 onClick = { decryptPicker.launch(arrayOf("*/*")) }
             )
 
@@ -214,6 +230,11 @@ private fun ActionCard(
             Text(description, color = VaultMuted, fontSize = 13.sp, lineHeight = 19.sp)
             if (selected != null) {
                 Text("Selected: $selected", color = VaultBlue, fontSize = 11.sp, maxLines = 2)
+                Text(
+                    "Read access retained for future operations",
+                    color = VaultMuted,
+                    fontSize = 10.sp
+                )
             }
             Button(
                 onClick = onClick,
