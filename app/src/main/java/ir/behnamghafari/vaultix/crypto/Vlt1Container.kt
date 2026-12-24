@@ -214,9 +214,7 @@ class Vlt1Container(
             } finally {
                 verified.close()
             }
-            if (!tempOutput.renameTo(encryptedOutput)) {
-                throw IllegalStateException("Could not atomically publish verified encrypted output")
-            }
+            AtomicOutputPublisher.publishNoReplace(tempOutput, encryptedOutput)
             return encryptedOutput
         } catch (failure: Throwable) {
             tempOutput.delete()
@@ -410,5 +408,45 @@ class Vlt1Container(
         private const val FLAG_DATA = 0
         private const val FLAG_FINAL = 1
         private const val MAX_RECORD_INDEX = 0xFFFF_FFFFL
+    }
+}
+
+
+/**
+ * Atomically publishes a fully written file without replacing an existing destination.
+ *
+ * A hard link adds the destination directory entry in one filesystem operation. Unlike
+ * renameTo()/ATOMIC_MOVE, link creation has create-new semantics: if the destination
+ * already exists, publication fails and the existing file is left untouched.
+ *
+ * The temporary file must be on the same filesystem as the destination. Providers and
+ * filesystems that do not support hard links fail closed; callers must not fall back to
+ * a non-atomic rename or copy. SAF/MediaStore destinations need their own provider-
+ * specific transactional publisher rather than this File-based implementation.
+ */
+internal object AtomicOutputPublisher {
+    fun publishNoReplace(verifiedTemp: File, destination: File): File {
+        require(verifiedTemp.isFile) { "Verified temporary output is missing" }
+
+        val tempParent = verifiedTemp.absoluteFile.parentFile?.canonicalFile
+            ?: throw IllegalArgumentException("Temporary output parent is required")
+        val destinationParent = destination.absoluteFile.parentFile?.canonicalFile
+            ?: throw IllegalArgumentException("Destination parent is required")
+        require(tempParent == destinationParent) {
+            "Temporary output and destination must share the same directory"
+        }
+        require(verifiedTemp.canonicalFile != destination.canonicalFile) {
+            "Temporary output and destination must differ"
+        }
+
+        // Files.createLink is atomic and fails with FileAlreadyExistsException if
+        // another writer wins the destination-name race. Never replace that file.
+        java.nio.file.Files.createLink(destination.toPath(), verifiedTemp.toPath())
+
+        // Publication has succeeded: destination now references the complete verified
+        // inode. Removing the temporary name is cleanup only; a cleanup failure must
+        // not turn a successfully published output into a reported encryption failure.
+        runCatching { java.nio.file.Files.deleteIfExists(verifiedTemp.toPath()) }
+        return destination
     }
 }
