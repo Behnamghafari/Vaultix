@@ -85,6 +85,7 @@ The final record has the next expected chunk index, plaintext length zero, and f
 - Require sequential record indexes and valid record flags/lengths.
 - Authenticate every record before writing its plaintext to the destination.
 - Write decrypted bytes only to a private temporary destination until the final record and EOF are verified.
+- Readers must accept a streaming input source (including SAF `ContentResolver` streams) without first materializing the encrypted file in shared storage; the reader owns and closes the supplied stream.
 - On any failure, delete only the unverified temporary output; preserve the encrypted source.
 - Distinguish wrong password/authentication failure from malformed or unsupported format in internal diagnostics, without leaking sensitive details to untrusted callers.
 

@@ -233,6 +233,21 @@ class Vlt1Container(
         privateTempDirectory: File
     ): VerifiedVlt1Plaintext {
         require(encryptedSource.isFile && encryptedSource.canRead()) { "Encrypted source is not readable" }
+        return FileInputStream(encryptedSource).use { input ->
+            decryptToPrivateTemp(input, passwordUtf8, privateTempDirectory)
+        }
+    }
+
+    /**
+     * Decrypts from a caller-provided stream into private app storage.
+     * The input stream is consumed and closed by this method. The returned plaintext
+     * is exposed only after metadata, every record, the final tag, and EOF are verified.
+     */
+    fun decryptToPrivateTemp(
+        encryptedInput: InputStream,
+        passwordUtf8: ByteArray,
+        privateTempDirectory: File
+    ): VerifiedVlt1Plaintext {
         require(privateTempDirectory.isDirectory && privateTempDirectory.canWrite()) {
             "A private writable temporary directory is required"
         }
@@ -240,8 +255,7 @@ class Vlt1Container(
         var key: ByteArray? = null
         try {
             val metadata: Vlt1Metadata
-            FileInputStream(encryptedSource).use { rawInput ->
-                DataInputStream(BufferedInputStream(rawInput)).use { input ->
+            DataInputStream(BufferedInputStream(encryptedInput)).use { input ->
                     val fixedHeader = ByteArray(Vlt1Header.FIXED_SIZE)
                     input.readFully(fixedHeader)
                     val header = Vlt1Header.decode(fixedHeader)
@@ -318,7 +332,6 @@ class Vlt1Container(
                             }
                         }
                     }
-                }
             }
             throw EOFException("Missing VLT1 final record")
         } catch (failure: Throwable) {

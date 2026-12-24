@@ -3,6 +3,7 @@ package ir.behnamghafari.vaultix.crypto
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -33,6 +34,29 @@ class Vlt1ContainerTest {
                 assertArrayEquals(bytes, restored.file.readBytes())
             }
         }
+    }
+
+    @Test
+    fun decryptsFromInputStreamAndClosesTheStream() {
+        val container = Vlt1Container(testKdf)
+        val source = File(temp.root, "stream-source.bin").apply {
+            writeBytes(ByteArray(8193) { (it * 7).toByte() })
+        }
+        val encrypted = File(temp.root, "stream-source.vltx")
+        container.encrypt(source, encrypted, "stream-pass".toByteArray(), temp.root)
+
+        var closed = false
+        val input = object : java.io.FileInputStream(encrypted) {
+            override fun close() {
+                closed = true
+                super.close()
+            }
+        }
+
+        container.decryptToPrivateTemp(input, "stream-pass".toByteArray(), temp.root).use { restored ->
+            assertArrayEquals(source.readBytes(), restored.file.readBytes())
+        }
+        assertTrue(closed)
     }
 
     @Test
