@@ -203,7 +203,7 @@ class Vlt1Container(
                             while (true) {
                                 val count = readChunk(input, buffer)
                                 if (count == 0) break
-                                require(nextIndex < MAX_RECORD_INDEX) { "VLT1 record index space exhausted" }
+                                Vlt1RecordIndexPolicy.requireDataIndex(nextIndex)
                                 val plain = if (count == buffer.size) buffer.copyOf() else buffer.copyOf(count)
                                 try {
                                     digest.update(plain)
@@ -229,7 +229,7 @@ class Vlt1Container(
                     require(totalBytes == metadata.originalSizeBytes) {
                         "Source file size changed during encryption"
                     }
-                    require(nextIndex < MAX_RECORD_INDEX) { "VLT1 final record index exhausted" }
+                    Vlt1RecordIndexPolicy.requireFinalIndex(nextIndex)
                     val finalHeader = recordHeader(nextIndex, 0, FLAG_FINAL)
                     val finalTag = Vlt1AesGcm.encrypt(
                         key,
@@ -333,11 +333,12 @@ class Vlt1Container(
                                 input.readFully(recordHeader)
                                 val parsed = parseRecordHeader(recordHeader)
                                 require(parsed.index == expectedIndex) { "Non-sequential VLT1 record index" }
-                                require(parsed.index < MAX_RECORD_INDEX) { "VLT1 record index exhausted" }
+                                Vlt1RecordIndexPolicy.requireWireRecordIndex(parsed.index)
                                 val nonce = Vlt1AesGcm.payloadNonce(header.noncePrefix, parsed.index)
                                 val aad = Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader)
                                 when (parsed.flags) {
                                     FLAG_DATA -> {
+                                        Vlt1RecordIndexPolicy.requireDataIndex(parsed.index)
                                         require(previousDataLength == null || previousDataLength == header.chunkSize) {
                                             "Only the final VLT1 data record may be shorter than chunk size"
                                         }
@@ -358,6 +359,7 @@ class Vlt1Container(
                                         expectedIndex++
                                     }
                                     FLAG_FINAL -> {
+                                        Vlt1RecordIndexPolicy.requireFinalIndex(parsed.index)
                                         require(parsed.length == 0) { "Invalid VLT1 final record length" }
                                         val finalTag = ByteArray(Vlt1AesGcm.TAG_SIZE_BYTES)
                                         input.readFully(finalTag)
@@ -446,7 +448,6 @@ class Vlt1Container(
     companion object {
         private const val FLAG_DATA = 0
         private const val FLAG_FINAL = 1
-        private const val MAX_RECORD_INDEX = 0xFFFF_FFFFL
     }
 }
 
