@@ -35,7 +35,9 @@ class InterruptedUnlockRecoveryTest {
             )
         )
         var finishCalled = false
+        var finishRecoveryCalled = false
         var finishResult = true
+        var finishRecoveryResult = true
         var finishedUri: String? = null
 
         override suspend fun getOperation(operationId: String) = operation
@@ -49,6 +51,17 @@ class InterruptedUnlockRecoveryTest {
             finishCalled = true
             finishedUri = expectedOutputUri
             return finishResult
+        }
+
+        override suspend fun finishRecoveryRequiredUnlockCleanup(
+            operationId: String,
+            itemId: String,
+            expectedOutputUri: String,
+            now: Long
+        ): Boolean {
+            finishRecoveryCalled = true
+            finishedUri = expectedOutputUri
+            return finishRecoveryResult
         }
     }
 
@@ -159,6 +172,89 @@ class InterruptedUnlockRecoveryTest {
         assertEquals(InterruptedUnlockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE, result)
         assertEquals(null, gateway.deletedUri)
         assertFalse(journal.finishCalled)
+    }
+
+    @Test
+    fun recoveryRequiredUnlockDeletesExactOwnedPendingOutputAndBecomesRetryable() = runBlocking {
+        val journal = FakeJournal().apply {
+            operation = operation!!.copy(status = OperationStatus.RECOVERY_REQUIRED)
+            items = items.map { it.copy(status = OperationItemStatus.RECOVERY_REQUIRED) }
+        }
+        val gateway = FakeGateway()
+        val recovery = InterruptedUnlockRecovery(
+            journal,
+            PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix"),
+            now = { 101L }
+        )
+
+        val result = recovery.cleanupRecoveryRequiredUnlockAndPrepareRetry("op-1")
+
+        assertEquals(InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE, result)
+        assertEquals("content://media/external/file/42", gateway.deletedUri)
+        assertTrue(journal.finishRecoveryCalled)
+        assertEquals("content://media/external/file/42", journal.finishedUri)
+        assertFalse(journal.finishCalled)
+    }
+
+    @Test
+    fun recoveryRequiredUnlockWithAlreadyMissingOutputBecomesRetryable() = runBlocking {
+        val journal = FakeJournal().apply {
+            operation = operation!!.copy(status = OperationStatus.RECOVERY_REQUIRED)
+            items = items.map { it.copy(status = OperationItemStatus.RECOVERY_REQUIRED) }
+        }
+        val gateway = FakeGateway().apply {
+            inspection = ir.behnamghafari.vaultix.storage.PendingOutputInspection.MISSING
+        }
+        val recovery = InterruptedUnlockRecovery(
+            journal,
+            PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
+        )
+
+        val result = recovery.cleanupRecoveryRequiredUnlockAndPrepareRetry("op-1")
+
+        assertEquals(InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE, result)
+        assertEquals(null, gateway.deletedUri)
+        assertTrue(journal.finishRecoveryCalled)
+    }
+
+    @Test
+    fun recoveryRequiredUnlockLeavesVisibleOrUnknownOutputForManualRecovery() = runBlocking {
+        val journal = FakeJournal().apply {
+            operation = operation!!.copy(status = OperationStatus.RECOVERY_REQUIRED)
+            items = items.map { it.copy(status = OperationItemStatus.RECOVERY_REQUIRED) }
+        }
+        val gateway = FakeGateway().apply {
+            inspection = ir.behnamghafari.vaultix.storage.PendingOutputInspection.PRESENT_BUT_NOT_OWNED_OR_VISIBLE
+        }
+        val recovery = InterruptedUnlockRecovery(
+            journal,
+            PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
+        )
+
+        val result = recovery.cleanupRecoveryRequiredUnlockAndPrepareRetry("op-1")
+
+        assertEquals(InterruptedUnlockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE, result)
+        assertEquals(null, gateway.deletedUri)
+        assertFalse(journal.finishRecoveryCalled)
+    }
+
+    @Test
+    fun recoveryRequiredUnlockWithoutJournaledOutputRemainsBlocked() = runBlocking {
+        val journal = FakeJournal().apply {
+            operation = operation!!.copy(status = OperationStatus.RECOVERY_REQUIRED)
+            items = items.map { it.copy(status = OperationItemStatus.RECOVERY_REQUIRED, outputUri = null) }
+        }
+        val gateway = FakeGateway()
+        val recovery = InterruptedUnlockRecovery(
+            journal,
+            PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
+        )
+
+        val result = recovery.cleanupRecoveryRequiredUnlockAndPrepareRetry("op-1")
+
+        assertEquals(InterruptedUnlockRecoveryResult.NO_JOURNALED_OUTPUT, result)
+        assertEquals(null, gateway.deletedUri)
+        assertFalse(journal.finishRecoveryCalled)
     }
 
     @Test
