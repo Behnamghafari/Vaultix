@@ -85,6 +85,16 @@ interface PendingMediaStoreGateway {
 
     /** True only when this exact URI still identifies a pending row owned by the package. */
     fun isPendingOwnedBy(uri: String, packageName: String): Boolean = false
+
+    /**
+     * Finds a pending row by its deterministic, operation-specific marker.
+     * Implementations must also verify OWNER_PACKAGE_NAME and IS_PENDING.
+     */
+    fun findPendingOwnedByMarker(
+        displayName: String,
+        relativePath: String,
+        packageName: String
+    ): String? = null
 }
 
 /** Android MediaStore implementation. */
@@ -132,6 +142,39 @@ class ContentResolverPendingMediaStoreGateway(
 
     override fun delete(uri: String): Boolean =
         contentResolver.delete(Uri.parse(uri), null, null) == 1
+
+    override fun findPendingOwnedByMarker(
+        displayName: String,
+        relativePath: String,
+        packageName: String
+    ): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || packageName != this.packageName) return null
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME
+        )
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
+        return runCatching {
+            contentResolver.query(
+                collection,
+                projection,
+                selection,
+                arrayOf(displayName, relativePath),
+                null
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val pendingIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                val ownerIndex = cursor.getColumnIndex(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+                val idIndex = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                if (pendingIndex < 0 || ownerIndex < 0 || idIndex < 0 ||
+                    cursor.getInt(pendingIndex) != 1 ||
+                    cursor.getString(ownerIndex) != this.packageName
+                ) return@use null
+                Uri.withAppendedPath(collection, cursor.getLong(idIndex).toString()).toString()
+            }
+        }.getOrNull()
+    }
 
     override fun isPendingOwnedBy(uri: String, packageName: String): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || packageName != this.packageName) return false
