@@ -47,6 +47,17 @@ class OperationRecoveryPlannerTest {
         )
     }
 
+    @Test fun failedEncryptionWithUnexpectedOutputRequiresManualRecovery() {
+        assertEquals(
+            RecoveryAction.RECOVERY_REQUIRED,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.ENCRYPTION_FAILED_RETRYABLE,
+                bothWithVerifiedOutput
+            )
+        )
+    }
+
     @Test fun lockNeverDeletesSourceWithoutVerifiedOutput() {
         assertEquals(
             RecoveryAction.RECOVERY_REQUIRED,
@@ -97,6 +108,17 @@ class OperationRecoveryPlannerTest {
             OperationRecoveryPlanner.plan(
                 OperationType.UNLOCK,
                 OperationStatus.DECRYPTING,
+                bothWithVerifiedOutput
+            )
+        )
+    }
+
+    @Test fun failedDecryptionWithUnexpectedOutputRequiresManualRecovery() {
+        assertEquals(
+            RecoveryAction.RECOVERY_REQUIRED,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.DECRYPTION_FAILED_RETRYABLE,
                 bothWithVerifiedOutput
             )
         )
