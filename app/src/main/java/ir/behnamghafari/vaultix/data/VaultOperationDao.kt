@@ -141,6 +141,44 @@ abstract class VaultOperationDao {
         return true
     }
 
+
+    @Transaction
+    open suspend fun beginUnlockOperation(operationId: String, itemId: String, now: Long): Boolean {
+        if (compareAndSetStatus(operationId, OperationStatus.PENDING, OperationStatus.DECRYPTING, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.PENDING, OperationItemStatus.PROCESSING, now) == 1) {
+            "Unlock operation item could not enter processing"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun completeUnlockOperation(operationId: String, itemId: String, now: Long): Boolean {
+        if (compareAndSetStatus(operationId, OperationStatus.DECRYPTING, OperationStatus.RESTORED_OUTPUT_VERIFIED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.PROCESSING, OperationItemStatus.OUTPUT_VERIFIED, now) == 1) {
+            "Unlock operation item could not be marked output-verified"
+        }
+        check(compareAndSetStatus(operationId, OperationStatus.RESTORED_OUTPUT_VERIFIED, OperationStatus.COMPLETED, now) == 1) {
+            "Unlock operation could not be completed"
+        }
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.OUTPUT_VERIFIED, OperationItemStatus.COMPLETED, now) == 1) {
+            "Unlock operation item could not be completed"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun failUnlockOperation(
+        operationId: String, itemId: String, recoveryRequired: Boolean, errorCode: String, now: Long
+    ): Boolean {
+        val operationTarget = if (recoveryRequired) OperationStatus.RECOVERY_REQUIRED else OperationStatus.DECRYPTION_FAILED_RETRYABLE
+        val itemTarget = if (recoveryRequired) OperationItemStatus.RECOVERY_REQUIRED else OperationItemStatus.FAILED_RETRYABLE
+        if (compareAndSetStatus(operationId, OperationStatus.DECRYPTING, operationTarget, now, errorCode) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.PROCESSING, itemTarget, now, errorCode) == 1) {
+            "Unlock operation item failure state could not be persisted"
+        }
+        return true
+    }
+
     @Query("SELECT * FROM vault_operations WHERE status = 'RECOVERY_REQUIRED' ORDER BY updatedAtEpochMs")
     abstract suspend fun getOperationsRequiringRecovery(): List<VaultOperationEntity>
 }
