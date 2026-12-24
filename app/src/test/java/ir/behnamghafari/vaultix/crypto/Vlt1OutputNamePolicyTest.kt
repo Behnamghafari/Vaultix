@@ -34,7 +34,7 @@ class Vlt1OutputNamePolicyTest {
             Vlt1OutputNamePolicy.restoredName("folder\\\\file.txt") { false }
         }
         val longName = "a".repeat(250) + ".txt"
-        val restored = Vlt1OutputNamePolicy.restoredName(longName) { true }
+        val restored = Vlt1OutputNamePolicy.restoredName(longName) { it == longName }
         assertEquals(255, restored.length)
         assertEquals(".txt", restored.takeLast(4))
     }
