@@ -322,3 +322,10 @@ class VaultOperationCoordinator(
         const val OUTPUT_RELATIVE_PATH = "Documents/Vaultix/"
     }
 }
+
+data class DecryptedOperationResult(
+    val operationId: String,
+    val itemId: String,
+    val outputUri: String,
+    val outputDisplayName: String
+)
