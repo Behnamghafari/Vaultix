@@ -32,9 +32,6 @@ class MediaStorePendingOutputPublisher(
         passwordUtf8: ByteArray,
         verifier: StorageOutputVerifier
     ): String {
-        require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            "Pending MediaStore publication requires Android 10 or newer"
-        }
         require(encryptedSource.isFile && encryptedSource.canRead()) {
             "Encrypted source is not readable"
         }
