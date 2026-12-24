@@ -314,9 +314,13 @@ class VaultOperationCoordinator(
                 journal = RoomInterruptedUnlockRecoveryJournal(dao),
                 pendingOutputRecovery = PendingMediaStoreRecovery(gateway, appContext.packageName)
             )
-            dao.getInterruptedUnlockOperations().map { operation ->
+            val interrupted = dao.getInterruptedUnlockOperations().map { operation ->
                 operation.id to recovery.cleanupPendingOutputAndPrepareRetry(operation.id)
             }
+            val recoveryRequired = dao.getRecoveryRequiredUnlockOperations().map { operation ->
+                operation.id to recovery.cleanupRecoveryRequiredUnlockAndPrepareRetry(operation.id)
+            }
+            interrupted + recoveryRequired
         }
 
     private fun privateDirectory(name: String): File {
