@@ -62,13 +62,16 @@ object OperationRecoveryPlanner {
             if (e.sourceExists && !e.outputExists) RecoveryAction.RESUME_ENCRYPTION
             else RecoveryAction.RECOVERY_REQUIRED
 
-        OperationStatus.ENCRYPTING,
-        OperationStatus.ENCRYPTION_FAILED_RETRYABLE ->
+        OperationStatus.ENCRYPTING ->
             when {
                 e.sourceExists && !e.outputExists -> RecoveryAction.RETRY_ENCRYPTION
                 e.sourceExists && e.outputCryptographicallyVerified -> RecoveryAction.MARK_OUTPUT_VERIFIED
                 else -> RecoveryAction.RECOVERY_REQUIRED
             }
+
+        OperationStatus.ENCRYPTION_FAILED_RETRYABLE ->
+            if (e.sourceExists && !e.outputExists) RecoveryAction.RETRY_ENCRYPTION
+            else RecoveryAction.RECOVERY_REQUIRED
 
         OperationStatus.OUTPUT_VERIFIED ->
             if (e.sourceExists && e.outputCryptographicallyVerified) {
@@ -103,14 +106,17 @@ object OperationRecoveryPlanner {
             if (e.sourceExists && !e.outputExists) RecoveryAction.RESUME_DECRYPTION
             else RecoveryAction.RECOVERY_REQUIRED
 
-        OperationStatus.DECRYPTING,
-        OperationStatus.DECRYPTION_FAILED_RETRYABLE ->
+        OperationStatus.DECRYPTING ->
             when {
                 e.sourceExists && !e.outputExists -> RecoveryAction.RETRY_DECRYPTION
                 e.sourceExists && e.outputCryptographicallyVerified ->
                     RecoveryAction.MARK_RESTORED_OUTPUT_VERIFIED
                 else -> RecoveryAction.RECOVERY_REQUIRED
             }
+
+        OperationStatus.DECRYPTION_FAILED_RETRYABLE ->
+            if (e.sourceExists && !e.outputExists) RecoveryAction.RETRY_DECRYPTION
+            else RecoveryAction.RECOVERY_REQUIRED
 
         OperationStatus.RESTORED_OUTPUT_VERIFIED ->
             if (e.sourceExists && e.outputCryptographicallyVerified) {
