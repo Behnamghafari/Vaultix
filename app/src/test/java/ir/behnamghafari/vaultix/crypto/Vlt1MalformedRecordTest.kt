@@ -38,11 +38,19 @@ class Vlt1MalformedRecordTest {
         ByteBuffer.wrap(bytes, offset, 4).order(ByteOrder.BIG_ENDIAN).putInt(value)
     }
 
+    private fun assertTrueNoUnverifiedPlaintextRemains() {
+        val leftovers = temp.root.listFiles()
+            .orEmpty()
+            .filter { it.name.startsWith("vaultix-") && it.name.endsWith(".tmp") }
+        org.junit.Assert.assertTrue("Unverified plaintext temp file leaked", leftovers.isEmpty())
+    }
+
     private fun assertRejected(bytes: ByteArray, name: String) {
         val file = File(temp.root, name).apply { writeBytes(bytes) }
         assertThrows(Exception::class.java) {
             Vlt1Container(testKdf).decryptToPrivateTemp(file, password, temp.root)
         }
+        assertTrueNoUnverifiedPlaintextRemains()
     }
 
     @Test
@@ -63,6 +71,24 @@ class Vlt1MalformedRecordTest {
         val first = firstRecordOffset(bytes)
         bytes[first + 8] = 0x7f
         assertRejected(bytes, "unknown-flags.vltx")
+    }
+
+    @Test
+    fun rejectsFinalRecordBeforeDeclaredPayloadSizeIsReached() {
+        val bytes = encryptedFixture(1, "early-final")
+        val first = firstRecordOffset(bytes)
+        // Turn the data header into a structurally valid-looking empty final header.
+        writeInt(bytes, first + 4, 0)
+        bytes[first + 8] = 1
+        assertRejected(bytes, "early-final.vltx")
+    }
+
+    @Test
+    fun rejectsFinalRecordWithUnexpectedIndex() {
+        val bytes = encryptedFixture(0, "final-index")
+        val finalRecord = firstRecordOffset(bytes)
+        writeInt(bytes, finalRecord, 1)
+        assertRejected(bytes, "unexpected-final-index.vltx")
     }
 
     @Test
