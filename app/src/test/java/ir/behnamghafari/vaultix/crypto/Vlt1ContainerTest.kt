@@ -40,6 +40,40 @@ class Vlt1ContainerTest {
 
 
     @Test
+    fun encryptToVerifiedTempReturnsAuthenticatedPrivateOutputWithoutPublishing() {
+        val container = Vlt1Container(testKdf)
+        val sourceBytes = ByteArray(12_345) { (it * 17).toByte() }
+        val source = File(temp.root, "private-source.bin").apply { writeBytes(sourceBytes) }
+
+        val staged = container.encryptToVerifiedTemp(
+            source = source,
+            passwordUtf8 = "staging-pass".toByteArray(),
+            verificationTempDirectory = temp.root,
+            stagingDirectory = temp.root,
+            mimeType = "application/octet-stream"
+        )
+
+        try {
+            assertTrue(staged.file.isFile)
+            assertTrue(staged.file.name.endsWith(".vltx.tmp"))
+            assertTrue(source.isFile)
+            container.decryptToPrivateTemp(
+                staged.file,
+                "staging-pass".toByteArray(),
+                temp.root
+            ).use { restored ->
+                assertEquals(source.name, restored.metadata.originalDisplayName)
+                assertArrayEquals(sourceBytes, restored.file.readBytes())
+            }
+        } finally {
+            staged.close()
+        }
+
+        assertFalse(staged.file.exists())
+        assertTrue(source.isFile)
+    }
+
+    @Test
     fun atomicPublisherPublishesCompleteFileAndRemovesTemporaryName() {
         val verifiedTemp = File(temp.root, ".result.vltx.part").apply {
             writeBytes(ByteArray(4096) { (it * 13).toByte() })
