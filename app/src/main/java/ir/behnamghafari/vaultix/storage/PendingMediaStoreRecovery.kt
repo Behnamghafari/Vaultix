@@ -5,9 +5,8 @@ package ir.behnamghafari.vaultix.storage
  *
  * Journaled cleanup uses the exact persisted URI. Orphan cleanup uses a deterministic
  * marker derived from an operation-item ID that was durably created before MediaStore
- * insertion. The gateway must match the exact marker/path and confirm both package
- * ownership and IS_PENDING before returning a URI. Visible or unowned rows are never
- * deleted.
+ * insertion. The gateway must match the exact marker/path and confirm package ownership
+ * and IS_PENDING before returning a URI. Visible or unowned rows are never deleted.
  */
 class PendingMediaStoreRecovery(
     private val gateway: PendingMediaStoreGateway,
@@ -18,9 +17,7 @@ class PendingMediaStoreRecovery(
     }
 
     fun cleanupJournaledPendingOutput(outputUri: String?): Boolean {
-        if (outputUri.isNullOrBlank() || outputUri.length > 4096) return false
-        val parsed = runCatching { java.net.URI(outputUri) }.getOrNull() ?: return false
-        if (parsed.scheme != "content" || parsed.authority.isNullOrBlank()) return false
+        if (outputUri == null || !MediaStoreInputPolicy.isValidContentUri(outputUri)) return false
 
         val isOwnedPending = runCatching {
             gateway.isPendingOwnedBy(outputUri, packageName)
@@ -41,14 +38,16 @@ class PendingMediaStoreRecovery(
         operationItemId: String,
         relativePath: String
     ): Boolean {
-        if (operationItemId.isBlank() || relativePath.isBlank()) return false
-        val marker = MediaStoreRecoveryMarker.forOperationItem(operationItemId)
+        if (operationItemId.isBlank() || operationItemId.length > 256 ||
+            !MediaStoreInputPolicy.isSafeRelativePath(relativePath)
+        ) return false
+        val marker = runCatching {
+            MediaStoreRecoveryMarker.forOperationItem(operationItemId)
+        }.getOrNull() ?: return false
         val uri = runCatching {
             gateway.findPendingOwnedByMarker(marker, relativePath, packageName)
         }.getOrNull() ?: return false
-
-        val parsed = runCatching { java.net.URI(uri) }.getOrNull() ?: return false
-        if (parsed.scheme != "content" || parsed.authority.isNullOrBlank()) return false
+        if (!MediaStoreInputPolicy.isValidContentUri(uri)) return false
 
         val stillOwnedPending = runCatching {
             gateway.isPendingOwnedBy(uri, packageName)

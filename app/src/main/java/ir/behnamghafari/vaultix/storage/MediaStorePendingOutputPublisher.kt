@@ -35,12 +35,13 @@ class MediaStorePendingOutputPublisher(
         require(encryptedSource.isFile && encryptedSource.canRead()) {
             "Encrypted source is not readable"
         }
-        require(displayName.isNotBlank() && displayName.length <= 255 &&
-            displayName.none { it == '/' || it.code == 92 || it.code == 0 }) {
+        require(MediaStoreInputPolicy.isSafeDisplayName(displayName)) {
             "Invalid output display name"
         }
-        require(mimeType.isNotBlank() && mimeType.length <= 255) { "Invalid MIME type" }
-        require(isSafeRelativePath(relativePath)) { "Invalid MediaStore relative path" }
+        require(MediaStoreInputPolicy.isSafeMimeType(mimeType)) { "Invalid MIME type" }
+        require(MediaStoreInputPolicy.isSafeRelativePath(relativePath)) {
+            "Invalid MediaStore relative path"
+        }
         require(!gateway.exists(displayName, relativePath)) {
             "An item with this name already exists in the destination"
         }
@@ -65,13 +66,6 @@ class MediaStorePendingOutputPublisher(
         } finally {
             if (!published) runCatching { gateway.delete(uri) }
         }
-    }
-
-    private fun isSafeRelativePath(path: String): Boolean {
-        if (path.isBlank() || path.startsWith('/') || path.startsWith(92.toChar())) return false
-        if (path.any { it.code == 0 || it.code == 92 }) return false
-        val segments = path.split('/').filter { it.isNotEmpty() }
-        return segments.isNotEmpty() && segments.none { it == "." || it == ".." }
     }
 }
 

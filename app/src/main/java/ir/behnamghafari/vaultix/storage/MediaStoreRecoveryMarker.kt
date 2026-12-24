@@ -12,7 +12,9 @@ import java.security.MessageDigest
  */
 internal object MediaStoreRecoveryMarker {
     fun forOperationItem(itemId: String): String {
-        require(itemId.isNotBlank()) { "Operation item ID is required" }
+        require(itemId.isNotBlank() && itemId.length <= 256) {
+            "A valid operation item ID is required"
+        }
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(itemId.toByteArray(StandardCharsets.UTF_8))
         val token = digest.joinToString("") { byte ->

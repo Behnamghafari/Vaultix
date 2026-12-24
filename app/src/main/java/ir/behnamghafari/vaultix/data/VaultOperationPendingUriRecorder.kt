@@ -1,6 +1,7 @@
 package ir.behnamghafari.vaultix.data
 
 import ir.behnamghafari.vaultix.operations.OperationItemStatus
+import ir.behnamghafari.vaultix.storage.MediaStoreInputPolicy
 
 /**
  * Creates the durable-URI callback expected by JournaledMediaStorePendingOutputPublisher.
@@ -12,17 +13,20 @@ import ir.behnamghafari.vaultix.operations.OperationItemStatus
 fun VaultOperationDao.pendingMediaStoreUriRecorder(
     itemId: String,
     updatedAtEpochMs: () -> Long
-): suspend (String) -> Boolean = { uri ->
-    val parsed = runCatching { java.net.URI(uri) }.getOrNull()
-    require(parsed != null && parsed.scheme == "content" && parsed.authority != null) {
-        "A valid content URI is required for a MediaStore output"
+): suspend (String) -> Boolean {
+    require(itemId.isNotBlank() && itemId.length <= 256) {
+        "A valid operation item ID is required"
     }
-    require(uri.length <= 4096) { "MediaStore output URI is too long" }
+    return { uri ->
+        require(MediaStoreInputPolicy.isValidContentUri(uri)) {
+            "A valid content URI is required for a MediaStore output"
+        }
 
-    recordPendingOutputUri(
-        itemId = itemId,
-        expectedStatus = OperationItemStatus.PROCESSING,
-        outputUri = uri,
-        updatedAtEpochMs = updatedAtEpochMs()
-    ) == 1
+        recordPendingOutputUri(
+            itemId = itemId,
+            expectedStatus = OperationItemStatus.PROCESSING,
+            outputUri = uri,
+            updatedAtEpochMs = updatedAtEpochMs()
+        ) == 1
+    }
 }
