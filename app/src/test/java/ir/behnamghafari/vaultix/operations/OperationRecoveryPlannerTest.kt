@@ -1,6 +1,7 @@
 package ir.behnamghafari.vaultix.operations
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class OperationRecoveryPlannerTest {
@@ -24,6 +25,12 @@ class OperationRecoveryPlannerTest {
         outputExists = true,
         outputCryptographicallyVerified = false
     )
+    private val sourceAndPendingOutput = RecoveryEvidence(
+        sourceExists = true,
+        outputExists = true,
+        outputCryptographicallyVerified = false,
+        outputPending = true
+    )
 
     @Test fun lockRestartsEncryptionOnlyWhenSourceExistsAndNoOutputWasPublished() {
         assertEquals(
@@ -34,6 +41,61 @@ class OperationRecoveryPlannerTest {
                 sourceAndNoOutput
             )
         )
+    }
+
+    @Test fun lockCleansOnlyPendingOutputBeforeRetryingEncryption() {
+        assertEquals(
+            RecoveryAction.CLEANUP_PENDING_OUTPUT_AND_RETRY_ENCRYPTION,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.ENCRYPTING,
+                sourceAndPendingOutput
+            )
+        )
+    }
+
+    @Test fun pendingOutputWithoutSourceRequiresManualRecovery() {
+        assertEquals(
+            RecoveryAction.RECOVERY_REQUIRED,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.ENCRYPTING,
+                sourceAndPendingOutput.copy(sourceExists = false)
+            )
+        )
+    }
+
+    @Test fun failedEncryptionCleansPendingOutputBeforeRetrying() {
+        assertEquals(
+            RecoveryAction.CLEANUP_PENDING_OUTPUT_AND_RETRY_ENCRYPTION,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.ENCRYPTION_FAILED_RETRYABLE,
+                sourceAndPendingOutput
+            )
+        )
+    }
+
+    @Test fun pendingEvidenceCannotReferToMissingOutput() {
+        assertThrows(IllegalArgumentException::class.java) {
+            RecoveryEvidence(
+                sourceExists = true,
+                outputExists = false,
+                outputCryptographicallyVerified = false,
+                outputPending = true
+            )
+        }
+    }
+
+    @Test fun pendingOutputCannotAlsoBeMarkedVerified() {
+        assertThrows(IllegalArgumentException::class.java) {
+            RecoveryEvidence(
+                sourceExists = true,
+                outputExists = true,
+                outputCryptographicallyVerified = true,
+                outputPending = true
+            )
+        }
     }
 
     @Test fun lockPersistsVerifiedStageBeforeRequestingDeletion() {
@@ -47,7 +109,7 @@ class OperationRecoveryPlannerTest {
         )
     }
 
-    @Test fun failedEncryptionWithUnexpectedOutputRequiresManualRecovery() {
+    @Test fun failedEncryptionWithUnexpectedVisibleOutputRequiresManualRecovery() {
         assertEquals(
             RecoveryAction.RECOVERY_REQUIRED,
             OperationRecoveryPlanner.plan(
