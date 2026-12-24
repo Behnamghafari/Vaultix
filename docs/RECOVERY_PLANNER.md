@@ -20,7 +20,8 @@ restored content against authenticated source metadata and expected digest.
 ## Safety decisions
 
 - Retry encryption/decryption only if the original source still exists and no output has
-  been published.
+  been published. If a failed-stage journal unexpectedly has an output, require recovery
+  rather than guessing whether the output belongs to the failed attempt.
 - If an output exists but has not been cryptographically verified, do not delete either file
   and require manual/explicit recovery handling.
 - Retry a deletion only if the output is still present and verified.
@@ -36,7 +37,8 @@ restored content against authenticated source metadata and expected digest.
 2. Revalidate persisted SAF URI permissions and inspect both locations.
 3. For any candidate output, reopen and verify it fully; do not trust cached flags.
 4. Ask this planner for a decision.
-5. Persist the next state with a compare-and-set update.
+5. Persist the exact next checkpoint with a compare-and-set update. When a running crypto
+   stage discovers a verified output, persist its verified checkpoint before requesting deletion.
 6. Perform only the returned idempotent action through the storage transaction coordinator.
 7. Reinspect actual files and persist the resulting state.
 8. Keep both copies whenever permission, verification, or deletion outcome is uncertain.
