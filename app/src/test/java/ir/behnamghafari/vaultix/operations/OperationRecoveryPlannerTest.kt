@@ -1,0 +1,137 @@
+package ir.behnamghafari.vaultix.operations
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class OperationRecoveryPlannerTest {
+    private val sourceAndNoOutput = RecoveryEvidence(
+        sourceExists = true,
+        outputExists = false,
+        outputCryptographicallyVerified = false
+    )
+    private val bothWithVerifiedOutput = RecoveryEvidence(
+        sourceExists = true,
+        outputExists = true,
+        outputCryptographicallyVerified = true
+    )
+    private val verifiedOutputOnly = RecoveryEvidence(
+        sourceExists = false,
+        outputExists = true,
+        outputCryptographicallyVerified = true
+    )
+    private val sourceAndUnverifiedOutput = RecoveryEvidence(
+        sourceExists = true,
+        outputExists = true,
+        outputCryptographicallyVerified = false
+    )
+
+    @Test fun lockRestartsEncryptionOnlyWhenSourceExistsAndNoOutputWasPublished() {
+        assertEquals(
+            RecoveryAction.RETRY_ENCRYPTION,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.ENCRYPTING,
+                sourceAndNoOutput
+            )
+        )
+    }
+
+    @Test fun lockNeverDeletesSourceWithoutVerifiedOutput() {
+        assertEquals(
+            RecoveryAction.RECOVERY_REQUIRED,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.SOURCE_DELETE_REQUESTED,
+                sourceAndUnverifiedOutput
+            )
+        )
+    }
+
+    @Test fun lockRetriesOnlyDeletionWhenOutputIsVerified() {
+        assertEquals(
+            RecoveryAction.RETRY_SOURCE_DELETION,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE,
+                bothWithVerifiedOutput
+            )
+        )
+    }
+
+    @Test fun lockRecognizesSourceAlreadyRemovedAfterVerifiedOutput() {
+        assertEquals(
+            RecoveryAction.MARK_SOURCE_REMOVED,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.SOURCE_DELETE_REQUESTED,
+                verifiedOutputOnly
+            )
+        )
+    }
+
+    @Test fun unlockRetriesDecryptionOnlyWhenEncryptedSourceExistsAndNoOutputExists() {
+        assertEquals(
+            RecoveryAction.RETRY_DECRYPTION,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.DECRYPTION_FAILED_RETRYABLE,
+                sourceAndNoOutput
+            )
+        )
+    }
+
+    @Test fun unlockNeverDeletesEncryptedSourceWithoutVerifiedRestoredOutput() {
+        assertEquals(
+            RecoveryAction.RECOVERY_REQUIRED,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED,
+                sourceAndUnverifiedOutput
+            )
+        )
+    }
+
+    @Test fun unlockRetriesOnlyEncryptedSourceDeletionWhenRestoredOutputIsVerified() {
+        assertEquals(
+            RecoveryAction.RETRY_ENCRYPTED_SOURCE_DELETION,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE,
+                bothWithVerifiedOutput
+            )
+        )
+    }
+
+    @Test fun unlockRecognizesEncryptedSourceAlreadyRemoved() {
+        assertEquals(
+            RecoveryAction.MARK_ENCRYPTED_SOURCE_REMOVED,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED,
+                verifiedOutputOnly
+            )
+        )
+    }
+
+    @Test fun completedOperationIsNeverReplayed() {
+        assertEquals(
+            RecoveryAction.NO_ACTION,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.COMPLETED,
+                verifiedOutputOnly
+            )
+        )
+    }
+
+    @Test fun recoveryRequiredStateIsNeverAutomaticallyAdvanced() {
+        assertEquals(
+            RecoveryAction.RECOVERY_REQUIRED,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.RECOVERY_REQUIRED,
+                verifiedOutputOnly
+            )
+        )
+    }
+}
