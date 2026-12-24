@@ -2,12 +2,14 @@ package ir.behnamghafari.vaultix.crypto
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.FileAlreadyExistsException
 import java.security.MessageDigest
 
 class Vlt1ContainerTest {
@@ -34,6 +36,55 @@ class Vlt1ContainerTest {
                 assertArrayEquals(bytes, restored.file.readBytes())
             }
         }
+    }
+
+
+    @Test
+    fun atomicPublisherPublishesCompleteFileAndRemovesTemporaryName() {
+        val verifiedTemp = File(temp.root, ".result.vltx.part").apply {
+            writeBytes(ByteArray(4096) { (it * 13).toByte() })
+        }
+        val destination = File(temp.root, "result.vltx")
+        val expected = verifiedTemp.readBytes()
+
+        AtomicOutputPublisher.publishNoReplace(verifiedTemp, destination)
+
+        assertTrue(destination.isFile)
+        assertArrayEquals(expected, destination.readBytes())
+        assertFalse(verifiedTemp.exists())
+    }
+
+    @Test
+    fun atomicPublisherNeverOverwritesAnExistingDestination() {
+        val verifiedTemp = File(temp.root, ".result.vltx.part").apply {
+            writeText("verified ciphertext")
+        }
+        val destination = File(temp.root, "result.vltx").apply {
+            writeText("pre-existing user file")
+        }
+
+        assertThrows(FileAlreadyExistsException::class.java) {
+            AtomicOutputPublisher.publishNoReplace(verifiedTemp, destination)
+        }
+
+        assertEquals("pre-existing user file", destination.readText())
+        assertEquals("verified ciphertext", verifiedTemp.readText())
+    }
+
+    @Test
+    fun atomicPublisherRejectsTemporaryFileFromAnotherDirectory() {
+        val otherDirectory = File(temp.root, "other").apply { mkdir() }
+        val verifiedTemp = File(otherDirectory, ".result.part").apply {
+            writeText("verified ciphertext")
+        }
+        val destination = File(temp.root, "result.vltx")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AtomicOutputPublisher.publishNoReplace(verifiedTemp, destination)
+        }
+
+        assertTrue(verifiedTemp.isFile)
+        assertFalse(destination.exists())
     }
 
     @Test
