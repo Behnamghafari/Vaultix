@@ -43,15 +43,13 @@ class ContentResolverStorageAccess(
             var documentFlags: Int? = null
             var queryFound = false
 
+            // OpenableColumns are broadly supported by content providers. Keep this
+            // projection separate from DocumentsContract columns: several providers
+            // reject a mixed/unknown projection instead of returning partial data.
             try {
                 contentResolver.query(
                     parsed,
-                    arrayOf(
-                        OpenableColumns.DISPLAY_NAME,
-                        OpenableColumns.SIZE,
-                        DocumentsContract.Document.COLUMN_MIME_TYPE,
-                        DocumentsContract.Document.COLUMN_FLAGS
-                    ),
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
                     null,
                     null,
                     null
@@ -66,21 +64,46 @@ class ContentResolverStorageAccess(
                         if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
                             sizeBytes = cursor.getLong(sizeIndex).takeIf { it >= 0L }
                         }
-                        val mimeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                        if (mimeIndex >= 0 && !cursor.isNull(mimeIndex)) {
-                            isDirectory = cursor.getString(mimeIndex) ==
-                                DocumentsContract.Document.MIME_TYPE_DIR
-                        }
-                        val flagsIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
-                        if (flagsIndex >= 0 && !cursor.isNull(flagsIndex)) {
-                            documentFlags = cursor.getInt(flagsIndex)
-                        }
                     }
                 }
-            } catch (_: IllegalArgumentException) {
-                // Non-DocumentsProvider URIs may not expose document columns.
-            } catch (_: UnsupportedOperationException) {
-                // Provider does not implement query metadata.
+            } catch (_: RuntimeException) {
+                // Metadata is optional; the independent read probe below is authoritative.
+            }
+
+            // Only SAF-shaped URIs are queried for DocumentsContract columns. This
+            // avoids sending document-specific columns to arbitrary content providers.
+            if (StorageQueryPlan.hasDocumentMetadata(parsed.toString())) {
+                try {
+                    contentResolver.query(
+                        parsed,
+                        arrayOf(
+                            DocumentsContract.Document.COLUMN_MIME_TYPE,
+                            DocumentsContract.Document.COLUMN_FLAGS
+                        ),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            queryFound = true
+                            val mimeIndex = cursor.getColumnIndex(
+                                DocumentsContract.Document.COLUMN_MIME_TYPE
+                            )
+                            if (mimeIndex >= 0 && !cursor.isNull(mimeIndex)) {
+                                isDirectory = cursor.getString(mimeIndex) ==
+                                    DocumentsContract.Document.MIME_TYPE_DIR
+                            }
+                            val flagsIndex = cursor.getColumnIndex(
+                                DocumentsContract.Document.COLUMN_FLAGS
+                            )
+                            if (flagsIndex >= 0 && !cursor.isNull(flagsIndex)) {
+                                documentFlags = cursor.getInt(flagsIndex)
+                            }
+                        }
+                    }
+                } catch (_: RuntimeException) {
+                    // Some DocumentsProviders expose only a subset of document columns.
+                }
             }
 
             val canRead = try {
@@ -129,6 +152,19 @@ class ContentResolverStorageAccess(
             isDirectory = null,
             failure = failure
         )
+}
+
+/** Pure URI classification so provider query policy can be unit-tested. */
+internal object StorageQueryPlan {
+    fun hasDocumentMetadata(uri: String): Boolean {
+        val parsed = runCatching { URI(uri) }.getOrNull() ?: return false
+        if (!parsed.scheme.equals("content", ignoreCase = true)) return false
+        val segments = parsed.rawPath
+            ?.split('/')
+            ?.filter { it.isNotEmpty() }
+            ?: return false
+        return "tree" in segments || "document" in segments
+    }
 }
 
 /**
