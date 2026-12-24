@@ -59,6 +59,7 @@ import ir.behnamghafari.vaultix.operations.EncryptedOperationResult
 import ir.behnamghafari.vaultix.operations.DecryptedOperationResult
 import ir.behnamghafari.vaultix.operations.VaultOperationCoordinator
 import ir.behnamghafari.vaultix.operations.InterruptedUnlockRecoveryResult
+import ir.behnamghafari.vaultix.operations.InterruptedLockRecoveryResult
 import ir.behnamghafari.vaultix.operations.OperationStatus
 import ir.behnamghafari.vaultix.operations.OperationType
 import kotlinx.coroutines.CancellationException
@@ -122,17 +123,24 @@ private fun VaultixHome() {
     }.collectAsState(initial = emptyList())
 
     LaunchedEffect(coordinator) {
-        runCatching { coordinator.recoverInterruptedUnlocks() }
-            .onSuccess { outcomes ->
-                val recovered = outcomes.count { it.second == InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE }
-                val attention = outcomes.size - recovered
-                recoveryNotice = when {
-                    outcomes.isEmpty() -> null
-                    attention > 0 -> "An interrupted operation needs review. No visible or unverified file was deleted."
-                    recovered > 0 -> "$recovered interrupted temporary output(s) were safely cleaned. You can retry decryption."
-                    else -> null
-                }?.let { it to (attention == 0) }
+        runCatching {
+            val unlockOutcomes = coordinator.recoverInterruptedUnlocks()
+            val lockOutcomes = coordinator.recoverInterruptedLocks()
+            val recoveredUnlocks = unlockOutcomes.count {
+                it.second == InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE
             }
+            val recoveredLocks = lockOutcomes.count {
+                it.second == InterruptedLockRecoveryResult.CLEANED_AND_RETRYABLE
+            }
+            val total = unlockOutcomes.size + lockOutcomes.size
+            val recovered = recoveredUnlocks + recoveredLocks
+            val attention = total - recovered
+            when {
+                total == 0 -> null
+                attention > 0 -> "An interrupted operation needs review. No visible or unverified file was deleted."
+                else -> "$recovered interrupted temporary output(s) were safely cleaned. You can retry the operation."
+            }?.let { it to (attention == 0) }
+        }.onSuccess { recoveryNotice = it }
             .onFailure {
                 recoveryNotice = "Recovery could not be completed. Existing files were left untouched." to false
             }
