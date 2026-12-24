@@ -39,12 +39,15 @@ class JournaledMediaStorePlaintextPublisher(
             "A pending recovery marker already exists; recovery is required before retry"
         }
 
-        val expectedSize = plaintextSource.length()
-        val expectedDigest = sha256(plaintextSource)
-        val uri = gateway.createPending(marker, mimeType, relativePath)
-            ?: throw IllegalStateException("MediaStore did not create a pending restored output")
+        var expectedDigest: ByteArray? = null
+        var uri: String? = null
         var published = false
         try {
+            val expectedSize = plaintextSource.length()
+            expectedDigest = sha256(plaintextSource)
+            uri = gateway.createPending(marker, mimeType, relativePath)
+                ?: throw IllegalStateException("MediaStore did not create a pending restored output")
+
             check(persistPendingUri(uri)) {
                 "Pending restored output URI could not be durably recorded"
             }
@@ -60,17 +63,25 @@ class JournaledMediaStorePlaintextPublisher(
             var storedSize = 0L
             storedInput.use { input ->
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (count == 0) continue
-                    digest.update(buffer, 0, count)
-                    storedSize = Math.addExact(storedSize, count.toLong())
+                try {
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        digest.update(buffer, 0, count)
+                        storedSize = Math.addExact(storedSize, count.toLong())
+                    }
+                } finally {
+                    buffer.fill(0)
                 }
-                buffer.fill(0)
             }
-            check(storedSize == expectedSize && MessageDigest.isEqual(expectedDigest, digest.digest())) {
-                "Stored restored output did not match the verified plaintext"
+            val actualDigest = digest.digest()
+            try {
+                check(storedSize == expectedSize && MessageDigest.isEqual(expectedDigest, actualDigest)) {
+                    "Stored restored output did not match the verified plaintext"
+                }
+            } finally {
+                actualDigest.fill(0)
             }
 
             check(gateway.renamePendingOutput(uri, displayName, relativePath)) {
@@ -82,8 +93,8 @@ class JournaledMediaStorePlaintextPublisher(
             published = true
             return uri
         } finally {
-            expectedDigest.fill(0)
-            if (!published) runCatching { gateway.delete(uri) }
+            expectedDigest?.fill(0)
+            if (!published && uri != null) runCatching { gateway.delete(uri) }
         }
     }
 
@@ -91,13 +102,16 @@ class JournaledMediaStorePlaintextPublisher(
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (count == 0) continue
-                digest.update(buffer, 0, count)
+            try {
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    digest.update(buffer, 0, count)
+                }
+            } finally {
+                buffer.fill(0)
             }
-            buffer.fill(0)
         }
         return digest.digest()
     }
