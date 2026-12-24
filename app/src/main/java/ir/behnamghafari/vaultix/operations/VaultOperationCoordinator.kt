@@ -43,7 +43,7 @@ class VaultOperationCoordinator(
     private val dao: VaultOperationDao,
     private val contentResolver: ContentResolver = context.contentResolver,
     private val container: Vlt1Container = Vlt1Container(),
-    gateway: PendingMediaStoreGateway = ContentResolverPendingMediaStoreGateway(
+    private val gateway: PendingMediaStoreGateway = ContentResolverPendingMediaStoreGateway(
         contentResolver,
         context.packageName
     )
