@@ -168,6 +168,7 @@ private fun VaultixHome() {
                 description = "Create a protected .vltx copy of a document, photo or archive.",
                 action = "CHOOSE FILE",
                 selected = selectedForEncryption?.uri?.lastPathSegment,
+                permissionRetained = selectedForEncryption?.persistedReadPermission,
                 onClick = { encryptPicker.launch(arrayOf("*/*")) }
             )
 
@@ -176,6 +177,7 @@ private fun VaultixHome() {
                 description = "Open a Vaultix .vltx container and restore its original contents.",
                 action = "SELECT .VLTX FILE",
                 selected = selectedForDecryption?.uri?.lastPathSegment,
+                permissionRetained = selectedForDecryption?.persistedReadPermission,
                 onClick = { decryptPicker.launch(arrayOf("*/*")) }
             )
 
@@ -215,6 +217,7 @@ private fun ActionCard(
     description: String,
     action: String,
     selected: String?,
+    permissionRetained: Boolean?,
     onClick: () -> Unit
 ) {
     Surface(
@@ -231,7 +234,11 @@ private fun ActionCard(
             if (selected != null) {
                 Text("Selected: $selected", color = VaultBlue, fontSize = 11.sp, maxLines = 2)
                 Text(
-                    "Read access retained for future operations",
+                    if (permissionRetained == true) {
+                        "Read access retained for future operations"
+                    } else {
+                        "Access may need to be granted again after leaving the app"
+                    },
                     color = VaultMuted,
                     fontSize = 10.sp
                 )
