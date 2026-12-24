@@ -36,6 +36,17 @@ class OperationRecoveryPlannerTest {
         )
     }
 
+    @Test fun lockPersistsVerifiedStageBeforeRequestingDeletion() {
+        assertEquals(
+            RecoveryAction.MARK_OUTPUT_VERIFIED,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.ENCRYPTING,
+                bothWithVerifiedOutput
+            )
+        )
+    }
+
     @Test fun lockNeverDeletesSourceWithoutVerifiedOutput() {
         assertEquals(
             RecoveryAction.RECOVERY_REQUIRED,
@@ -76,6 +87,17 @@ class OperationRecoveryPlannerTest {
                 OperationType.UNLOCK,
                 OperationStatus.DECRYPTION_FAILED_RETRYABLE,
                 sourceAndNoOutput
+            )
+        )
+    }
+
+    @Test fun unlockPersistsVerifiedRestoreStageBeforeRequestingDeletion() {
+        assertEquals(
+            RecoveryAction.MARK_RESTORED_OUTPUT_VERIFIED,
+            OperationRecoveryPlanner.plan(
+                OperationType.UNLOCK,
+                OperationStatus.DECRYPTING,
+                bothWithVerifiedOutput
             )
         )
     }
