@@ -22,9 +22,25 @@ path; the preflight check rejects existing collisions, but a concurrent creator 
 create a second row with the same name. This is a naming ambiguity, not replacement of
 the existing row. A future coordinator must surface that limitation.
 
-The publisher is currently a storage primitive; it is not yet connected to the operation
-journal, batch queue, or UI. It accepts an already encrypted temporary File and does not
-delete the user's source.
+The publisher is currently a storage primitive; it is not yet connected to the batch
+queue or UI. The journaled publisher persists the exact URI after row insertion, but a
+process can still die between insertion and that journal write.
+
+To make that narrow gap recoverable, a coordinator must create the operation-item journal
+row before insertion and use
+`MediaStoreRecoveryMarker.forOperationItem(itemId)` as the pending row's exact
+`DISPLAY_NAME`. Startup recovery may then call
+`PendingMediaStoreRecovery.cleanupUnjournaledPendingOutput(itemId, relativePath)`
+only for a journal item whose `outputUri` is still null. The Android gateway searches
+the exact marker and relative path and returns a candidate only when
+`IS_PENDING=1` and `OWNER_PACKAGE_NAME` matches this application. Recovery rechecks
+the exact URI's pending ownership before attempting deletion. It never searches by a
+user-facing filename. The coordinator integration that guarantees every MediaStore
+insert uses this marker is still pending; until that is wired and tested end-to-end,
+orphan recovery is a tested primitive, not a complete crash-recovery guarantee.
+
+The publisher accepts an already encrypted temporary File and does not delete the
+user's source.
 
 ## SAF document providers
 
