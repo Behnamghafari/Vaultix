@@ -15,6 +15,15 @@ class OperationStateMachineTest {
         assertFalse(OperationStateMachine.canTransition(OperationType.UNLOCK, OperationStatus.DECRYPTING, OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED))
     }
 
+    @Test fun verifiedOutputsCanCompleteWithoutDeletingOriginalSources() {
+        assertTrue(OperationStateMachine.canTransition(
+            OperationType.LOCK, OperationStatus.OUTPUT_VERIFIED, OperationStatus.COMPLETED
+        ))
+        assertTrue(OperationStateMachine.canTransition(
+            OperationType.UNLOCK, OperationStatus.RESTORED_OUTPUT_VERIFIED, OperationStatus.COMPLETED
+        ))
+    }
+
     @Test fun completedOperationsAreTerminal() {
         assertFalse(OperationStateMachine.canTransition(OperationType.LOCK, OperationStatus.COMPLETED, OperationStatus.RECOVERY_REQUIRED))
         assertFalse(OperationStateMachine.canTransition(OperationType.UNLOCK, OperationStatus.COMPLETED, OperationStatus.RECOVERY_REQUIRED))
