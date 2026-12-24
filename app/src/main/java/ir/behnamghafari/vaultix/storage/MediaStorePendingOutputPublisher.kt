@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import java.io.File
-import java.io.InputStream
 import java.io.OutputStream
 
 /**
@@ -40,7 +39,7 @@ class MediaStorePendingOutputPublisher(
             "Encrypted source is not readable"
         }
         require(displayName.isNotBlank() && displayName.length <= 255 &&
-            displayName.none { it == '/' || it == '\\\\' || it == '\u0000' }) {
+            displayName.none { it == '/' || it.code == 92 || it.code == 0 }) {
             "Invalid output display name"
         }
         require(mimeType.isNotBlank() && mimeType.length <= 255) { "Invalid MIME type" }
@@ -72,8 +71,8 @@ class MediaStorePendingOutputPublisher(
     }
 
     private fun isSafeRelativePath(path: String): Boolean {
-        if (path.isBlank() || path.startsWith('/') || path.startsWith('\\\\')) return false
-        if (path.contains('\\u0000') || path.contains('\\\\')) return false
+        if (path.isBlank() || path.startsWith('/') || path.startsWith(92.toChar())) return false
+        if (path.any { it.code == 0 || it.code == 92 }) return false
         val segments = path.split('/').filter { it.isNotEmpty() }
         return segments.isNotEmpty() && segments.none { it == "." || it == ".." }
     }
