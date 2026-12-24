@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,10 +54,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.behnamghafari.vaultix.crypto.Vlt1PasswordPolicy
 import ir.behnamghafari.vaultix.data.VaultixDatabase
+import ir.behnamghafari.vaultix.data.VaultOperationWithItems
 import ir.behnamghafari.vaultix.operations.EncryptedOperationResult
 import ir.behnamghafari.vaultix.operations.DecryptedOperationResult
 import ir.behnamghafari.vaultix.operations.VaultOperationCoordinator
 import ir.behnamghafari.vaultix.operations.InterruptedUnlockRecoveryResult
+import ir.behnamghafari.vaultix.operations.OperationStatus
+import ir.behnamghafari.vaultix.operations.OperationType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -112,6 +116,10 @@ private fun VaultixHome() {
     var completedResult by remember { mutableStateOf<EncryptedOperationResult?>(null) }
     var decryptedResult by remember { mutableStateOf<DecryptedOperationResult?>(null) }
     var recoveryNotice by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    val recentOperations by remember(coordinator) {
+        VaultixDatabase.getInstance(context).vaultOperationDao().observeRecentOperations()
+    }.collectAsState(initial = emptyList())
 
     LaunchedEffect(coordinator) {
         runCatching { coordinator.recoverInterruptedUnlocks() }
@@ -435,23 +443,7 @@ private fun VaultixHome() {
                 }
             }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = VaultPanel.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Text("RECENT ACTIVITY", color = VaultSilver, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Your completed operations will appear here.",
-                        color = VaultMuted,
-                        fontSize = 12.sp
-                    )
-                }
-            }
+            OperationHistorySection(operations = recentOperations)
 
             Text(
                 "SECURITY FIRST  •  BUILT FOR ANDROID",
@@ -677,5 +669,85 @@ private fun ActionCard(
                 Text(action, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
             }
         }
+    }
+}
+
+@Composable
+private fun OperationHistorySection(operations: List<VaultOperationWithItems>) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = VaultPanel.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("RECENT ACTIVITY", color = VaultSilver, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("${operations.size}/20", color = VaultMuted, fontSize = 10.sp)
+            }
+            if (operations.isEmpty()) {
+                Text(
+                    "Your file operations will appear here.",
+                    color = VaultMuted,
+                    fontSize = 12.sp
+                )
+            } else {
+                operations.forEach { entry ->
+                    OperationHistoryItem(entry)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OperationHistoryItem(entry: VaultOperationWithItems) {
+    val operation = entry.operation
+    val isSuccess = operation.status == OperationStatus.COMPLETED
+    val needsAttention = operation.status == OperationStatus.RECOVERY_REQUIRED ||
+        operation.status == OperationStatus.ENCRYPTION_FAILED_RETRYABLE ||
+        operation.status == OperationStatus.DECRYPTION_FAILED_RETRYABLE ||
+        operation.status == OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE ||
+        operation.status == OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
+    val statusColor = when {
+        isSuccess -> VaultBlue
+        needsAttention -> Color(0xFFFF8A80)
+        else -> VaultMuted
+    }
+    val action = if (operation.type == OperationType.LOCK) "ENCRYPTED" else "DECRYPTED"
+    val date = remember(operation.createdAtEpochMs) {
+        java.text.SimpleDateFormat("yyyy-MM-dd  HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(operation.createdAtEpochMs))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (operation.type == OperationType.LOCK) "Encrypt file" else "Decrypt file",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                operation.status.name.replace('_', ' '),
+                color = statusColor,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        entry.items.forEach { item ->
+            Text(item.originalDisplayName, color = VaultSilver, fontSize = 11.sp, maxLines = 1)
+        }
+        Text(date, color = VaultMuted, fontSize = 9.sp)
     }
 }
