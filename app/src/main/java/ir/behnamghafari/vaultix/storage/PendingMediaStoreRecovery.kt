@@ -16,16 +16,42 @@ class PendingMediaStoreRecovery(
         require(packageName.isNotBlank()) { "Application package name is required" }
     }
 
-    fun cleanupJournaledPendingOutput(outputUri: String?): Boolean {
-        if (outputUri == null || !MediaStoreInputPolicy.isValidContentUri(outputUri)) return false
+    /**
+     * Reconciles a journaled URI. A confirmed missing row is safe to treat as already
+     * cleaned because the exact URI was durably recorded before any output bytes were written.
+     * Unknown provider state and visible/unowned rows are deliberately not recoverable here.
+     */
+    fun reconcileJournaledPendingOutput(outputUri: String?): JournaledOutputCleanupResult {
+        if (outputUri == null || !MediaStoreInputPolicy.isValidContentUri(outputUri)) {
+            return JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN
+        }
 
-        val isOwnedPending = runCatching {
-            gateway.isPendingOwnedBy(outputUri, packageName)
-        }.getOrDefault(false)
-        if (!isOwnedPending) return false
-
-        return runCatching { gateway.delete(outputUri) }.getOrDefault(false)
+        return when (runCatching {
+            gateway.inspectPendingOutput(outputUri, packageName)
+        }.getOrDefault(PendingOutputInspection.UNKNOWN)) {
+            PendingOutputInspection.MISSING -> JournaledOutputCleanupResult.ALREADY_MISSING
+            PendingOutputInspection.PRESENT_BUT_NOT_OWNED_OR_VISIBLE ->
+                JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN
+            PendingOutputInspection.UNKNOWN -> JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN
+            PendingOutputInspection.OWNED_PENDING -> {
+                val deleted = runCatching { gateway.delete(outputUri) }.getOrDefault(false)
+                if (deleted) {
+                    JournaledOutputCleanupResult.DELETED
+                } else {
+                    when (runCatching {
+                        gateway.inspectPendingOutput(outputUri, packageName)
+                    }.getOrDefault(PendingOutputInspection.UNKNOWN)) {
+                        PendingOutputInspection.MISSING -> JournaledOutputCleanupResult.ALREADY_MISSING
+                        else -> JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN
+                    }
+                }
+            }
+        }
     }
+
+    fun cleanupJournaledPendingOutput(outputUri: String?): Boolean =
+        reconcileJournaledPendingOutput(outputUri) == JournaledOutputCleanupResult.DELETED
+
 
     /**
      * Cleans up the insert-before-journal crash window.
@@ -56,4 +82,11 @@ class PendingMediaStoreRecovery(
 
         return runCatching { gateway.delete(uri) }.getOrDefault(false)
     }
+}
+
+/** Result of reconciling one exact, durably journaled MediaStore output URI. */
+enum class JournaledOutputCleanupResult {
+    DELETED,
+    ALREADY_MISSING,
+    UNSAFE_OR_UNKNOWN
 }
