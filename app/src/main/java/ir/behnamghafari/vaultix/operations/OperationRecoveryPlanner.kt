@@ -5,15 +5,24 @@ package ir.behnamghafari.vaultix.operations
  *
  * outputCryptographicallyVerified must only be true after reopening the exact output URI
  * and validating the complete VLT container or restored plaintext against trusted metadata.
+ * outputPending means the exact output URI is still provider-hidden (for example,
+ * MediaStore IS_PENDING=1); it must never be inferred merely from a file name or URI.
  */
 data class RecoveryEvidence(
     val sourceExists: Boolean,
     val outputExists: Boolean,
-    val outputCryptographicallyVerified: Boolean
+    val outputCryptographicallyVerified: Boolean,
+    val outputPending: Boolean = false
 ) {
     init {
         require(!outputCryptographicallyVerified || outputExists) {
             "A missing output cannot be considered verified."
+        }
+        require(!outputPending || outputExists) {
+            "A missing output cannot be pending."
+        }
+        require(!outputPending || !outputCryptographicallyVerified) {
+            "A pending output cannot be considered published and verified."
         }
     }
 }
@@ -21,6 +30,7 @@ data class RecoveryEvidence(
 enum class RecoveryAction {
     RESUME_ENCRYPTION,
     RETRY_ENCRYPTION,
+    CLEANUP_PENDING_OUTPUT_AND_RETRY_ENCRYPTION,
     MARK_OUTPUT_VERIFIED,
     REQUEST_SOURCE_DELETION,
     RETRY_SOURCE_DELETION,
@@ -41,6 +51,9 @@ enum class RecoveryAction {
  *
  * This planner never performs I/O. The caller must persist any state transition with a
  * compare-and-set update, then perform the returned action through a storage transaction layer.
+ * Pending-output cleanup is permitted only for the exact journaled URI after the storage layer
+ * confirms that it is still pending and owned by this Vaultix operation. Never delete a visible
+ * or unowned item based on a matching display name.
  */
 object OperationRecoveryPlanner {
     fun plan(
@@ -64,14 +77,20 @@ object OperationRecoveryPlanner {
 
         OperationStatus.ENCRYPTING ->
             when {
+                e.sourceExists && e.outputPending ->
+                    RecoveryAction.CLEANUP_PENDING_OUTPUT_AND_RETRY_ENCRYPTION
                 e.sourceExists && !e.outputExists -> RecoveryAction.RETRY_ENCRYPTION
                 e.sourceExists && e.outputCryptographicallyVerified -> RecoveryAction.MARK_OUTPUT_VERIFIED
                 else -> RecoveryAction.RECOVERY_REQUIRED
             }
 
         OperationStatus.ENCRYPTION_FAILED_RETRYABLE ->
-            if (e.sourceExists && !e.outputExists) RecoveryAction.RETRY_ENCRYPTION
-            else RecoveryAction.RECOVERY_REQUIRED
+            when {
+                e.sourceExists && e.outputPending ->
+                    RecoveryAction.CLEANUP_PENDING_OUTPUT_AND_RETRY_ENCRYPTION
+                e.sourceExists && !e.outputExists -> RecoveryAction.RETRY_ENCRYPTION
+                else -> RecoveryAction.RECOVERY_REQUIRED
+            }
 
         OperationStatus.OUTPUT_VERIFIED ->
             if (e.sourceExists && e.outputCryptographicallyVerified) {
