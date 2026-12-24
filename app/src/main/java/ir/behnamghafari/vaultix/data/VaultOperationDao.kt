@@ -237,6 +237,13 @@ abstract class VaultOperationDao {
         now: Long
     ): Int
 
+    @Query("""
+        SELECT * FROM vault_operations
+        WHERE type = 'UNLOCK' AND status = 'DECRYPTING'
+        ORDER BY updatedAtEpochMs
+    """)
+    abstract suspend fun getInterruptedUnlockOperations(): List<VaultOperationEntity>
+
     @Query("SELECT * FROM vault_operations WHERE status = 'RECOVERY_REQUIRED' ORDER BY updatedAtEpochMs")
     abstract suspend fun getOperationsRequiringRecovery(): List<VaultOperationEntity>
 }
