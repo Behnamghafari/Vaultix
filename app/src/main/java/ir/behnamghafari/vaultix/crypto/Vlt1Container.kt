@@ -88,7 +88,7 @@ object Vlt1MetadataCodec {
         val name = metadata.originalDisplayName
         require(name.isNotBlank() && name.length <= 255) { "Invalid original display name" }
         require(name != "." && name != ".." && name.none {
-            it == '/' || it == '\\\\' || it == '\\u0000' || it.isISOControl()
+            it == '/' || it == '\\' || it == '\u0000' || it.isISOControl()
         }) {
             "Unsafe original display name"
         }
