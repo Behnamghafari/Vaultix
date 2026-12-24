@@ -13,6 +13,7 @@ import ir.behnamghafari.vaultix.data.pendingMediaStoreUriRecorder
 import ir.behnamghafari.vaultix.storage.ContentResolverPendingMediaStoreGateway
 import ir.behnamghafari.vaultix.storage.ContentResolverPrivateSourceStager
 import ir.behnamghafari.vaultix.storage.JournaledMediaStorePendingOutputPublisher
+import ir.behnamghafari.vaultix.storage.JournaledMediaStorePlaintextPublisher
 import ir.behnamghafari.vaultix.storage.PendingMediaStoreGateway
 import ir.behnamghafari.vaultix.storage.MediaStoreInputPolicy
 import ir.behnamghafari.vaultix.storage.Vlt1ContentResolverOutputVerifier
@@ -50,6 +51,9 @@ class VaultOperationCoordinator(
     private val appContext = context.applicationContext
     private val sourceStager = ContentResolverPrivateSourceStager(contentResolver)
     private val publisher = JournaledMediaStorePendingOutputPublisher(gateway)
+    private val plaintextPublisher = JournaledMediaStorePlaintextPublisher(gateway) { uri ->
+        contentResolver.openInputStream(Uri.parse(uri))
+    }
     private val outputVerifier = Vlt1ContentResolverOutputVerifier(
         contentResolver,
         container,
@@ -176,6 +180,124 @@ class VaultOperationCoordinator(
         } finally {
             stagedSource?.close()
             encryptedTemp?.close()
+            password.fill(0)
+        }
+    }
+
+
+    suspend fun decryptSelectedDocument(
+        sourceUri: Uri,
+        passwordUtf8: ByteArray
+    ): DecryptedOperationResult = withContext(Dispatchers.IO) {
+        require(MediaStoreInputPolicy.isValidContentUri(sourceUri.toString())) {
+            "A valid content URI from the Android document picker is required"
+        }
+        val password = passwordUtf8.copyOf()
+        try {
+            Vlt1PasswordPolicy.requireValid(password)
+        } catch (failure: Throwable) {
+            password.fill(0)
+            throw failure
+        }
+
+        val now = System.currentTimeMillis()
+        val operationId = UUID.randomUUID().toString()
+        val itemId = UUID.randomUUID().toString()
+        val operation = VaultOperationEntity(
+            id = operationId,
+            type = OperationType.UNLOCK,
+            status = OperationStatus.PENDING,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now
+        )
+        val item = VaultOperationItemEntity(
+            id = itemId,
+            operationId = operationId,
+            sourceUri = sourceUri.toString(),
+            originalDisplayName = "encrypted-document",
+            mimeType = ENCRYPTED_MIME_TYPE,
+            expectedSizeBytes = null,
+            status = OperationItemStatus.PENDING,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now
+        )
+
+        var stagedSource: ir.behnamghafari.vaultix.storage.StagedPrivateSource? = null
+        var restoredTemp: ir.behnamghafari.vaultix.crypto.VerifiedVlt1Plaintext? = null
+        var pendingUriRecorded = false
+        var operationStarted = false
+        try {
+            dao.insertOperationWithItems(operation, listOf(item))
+            operationStarted = dao.beginUnlockOperation(operationId, itemId, System.currentTimeMillis())
+            check(operationStarted) { "The decryption operation could not be started" }
+
+            stagedSource = sourceStager.stage(sourceUri, privateDirectory("source-staging"))
+            check(
+                dao.updateProcessingItemSourceMetadata(
+                    itemId = itemId,
+                    displayName = stagedSource.displayName,
+                    mimeType = stagedSource.mimeType,
+                    sizeBytes = stagedSource.sizeBytes,
+                    updatedAtEpochMs = System.currentTimeMillis()
+                ) == 1
+            ) { "Encrypted source metadata could not be saved to the operation journal" }
+
+            restoredTemp = container.decryptToPrivateTemp(
+                encryptedSource = stagedSource.file,
+                passwordUtf8 = password,
+                privateTempDirectory = privateDirectory("restored-staging")
+            )
+
+            val metadata = restoredTemp.metadata
+            val relativePath = OUTPUT_RELATIVE_PATH
+            val outputName = Vlt1OutputNamePolicy.restoredName(metadata.originalDisplayName) { candidate ->
+                gateway.exists(candidate, relativePath)
+            }
+            val outputMime = metadata.mimeType ?: "application/octet-stream"
+            val recordUri = dao.pendingMediaStoreUriRecorder(itemId) { System.currentTimeMillis() }
+            val outputUri = plaintextPublisher.publish(
+                plaintextSource = restoredTemp.file,
+                operationItemId = itemId,
+                displayName = outputName,
+                mimeType = outputMime,
+                relativePath = relativePath,
+                persistPendingUri = { uri ->
+                    recordUri(uri).also { pendingUriRecorded = it }
+                }
+            )
+
+            check(
+                dao.completeUnlockOperation(
+                    operationId = operationId,
+                    itemId = itemId,
+                    now = System.currentTimeMillis()
+                )
+            ) { "The verified decryption operation could not be completed" }
+
+            DecryptedOperationResult(
+                operationId = operationId,
+                itemId = itemId,
+                outputUri = outputUri,
+                outputDisplayName = outputName
+            )
+        } catch (failure: Throwable) {
+            if (operationStarted) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching {
+                        dao.failUnlockOperation(
+                            operationId = operationId,
+                            itemId = itemId,
+                            recoveryRequired = pendingUriRecorded,
+                            errorCode = failure.toVaultixErrorCode(),
+                            now = System.currentTimeMillis()
+                        )
+                    }
+                }
+            }
+            throw failure
+        } finally {
+            stagedSource?.close()
+            restoredTemp?.close()
             password.fill(0)
         }
     }
