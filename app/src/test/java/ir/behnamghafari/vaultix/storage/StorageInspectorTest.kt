@@ -1,5 +1,6 @@
 package ir.behnamghafari.vaultix.storage
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -7,8 +8,9 @@ import org.junit.Test
 class StorageInspectorTest {
 
     @Test
-    fun verifiesOnlyAnExistingReadableOutput() {
+    fun verifiesOnlyAnExistingReadableOutputAndWipesScopedPasswordCopy() {
         var verificationCalls = 0
+        var verifierPassword: ByteArray? = null
         val access = StorageAccess { uri ->
             when (uri) {
                 "content://source" -> snapshot(uri, exists = true, canRead = true)
@@ -16,36 +18,36 @@ class StorageInspectorTest {
                 else -> snapshot(uri, exists = false, canRead = false)
             }
         }
-        val inspector = StorageInspector(access, StorageOutputVerifier {
+        val inspector = StorageInspector(access, StorageOutputVerifier { _, password ->
             verificationCalls++
+            verifierPassword = password
             true
         })
+        val password = byteArrayOf(1, 2, 3, 4)
 
-        val result = inspector.inspect("content://source", "content://output")
+        val result = inspector.inspect("content://source", "content://output", password)
 
         assertTrue(result.evidence.sourceExists)
         assertTrue(result.evidence.outputExists)
         assertTrue(result.evidence.outputCryptographicallyVerified)
         assertTrue(verificationCalls == 1)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 0), verifierPassword)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), password)
     }
 
     @Test
     fun neverVerifiesMissingOrUnreadableOutput() {
         var verificationCalls = 0
         val access = StorageAccess { uri ->
-            snapshot(
-                uri,
-                exists = uri == "content://unreadable",
-                canRead = false
-            )
+            snapshot(uri, exists = uri == "content://unreadable", canRead = false)
         }
-        val inspector = StorageInspector(access, StorageOutputVerifier {
+        val inspector = StorageInspector(access, StorageOutputVerifier { _, _ ->
             verificationCalls++
             true
         })
 
-        val missing = inspector.inspect("content://source", "content://missing")
-        val unreadable = inspector.inspect("content://source", "content://unreadable")
+        val missing = inspector.inspect("content://source", "content://missing", byteArrayOf(1))
+        val unreadable = inspector.inspect("content://source", "content://unreadable", byteArrayOf(1))
 
         assertFalse(missing.evidence.outputCryptographicallyVerified)
         assertFalse(unreadable.evidence.outputCryptographicallyVerified)
@@ -53,13 +55,28 @@ class StorageInspectorTest {
     }
 
     @Test
+    fun missingPasswordNeverCallsVerifier() {
+        var verificationCalls = 0
+        val access = StorageAccess { uri -> snapshot(uri, exists = true, canRead = true) }
+        val inspector = StorageInspector(access, StorageOutputVerifier { _, _ ->
+            verificationCalls++
+            true
+        })
+
+        val result = inspector.inspect("content://source", "content://output", null)
+
+        assertFalse(result.evidence.outputCryptographicallyVerified)
+        assertTrue(verificationCalls == 0)
+    }
+
+    @Test
     fun verifierFailureFailsClosed() {
         val access = StorageAccess { uri -> snapshot(uri, exists = true, canRead = true) }
-        val inspector = StorageInspector(access, StorageOutputVerifier {
+        val inspector = StorageInspector(access, StorageOutputVerifier { _, _ ->
             throw SecurityException("grant revoked")
         })
 
-        val result = inspector.inspect("content://source", "content://output")
+        val result = inspector.inspect("content://source", "content://output", byteArrayOf(1))
 
         assertFalse(result.evidence.outputCryptographicallyVerified)
     }
@@ -67,9 +84,9 @@ class StorageInspectorTest {
     @Test
     fun absentOutputUriIsNotVerified() {
         val access = StorageAccess { uri -> snapshot(uri, exists = true, canRead = true) }
-        val inspector = StorageInspector(access, StorageOutputVerifier { true })
+        val inspector = StorageInspector(access, StorageOutputVerifier { _, _ -> true })
 
-        val result = inspector.inspect("content://source", null)
+        val result = inspector.inspect("content://source", null, byteArrayOf(1))
 
         assertTrue(result.output == null)
         assertFalse(result.evidence.outputExists)

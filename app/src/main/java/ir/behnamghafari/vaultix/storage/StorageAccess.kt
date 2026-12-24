@@ -34,10 +34,13 @@ fun interface StorageAccess {
 }
 
 /**
- * Must reopen the exact output URI and validate its complete contents.
- * For LOCK this means authenticating every VLT1 record and final EOF.
- * For UNLOCK this means checking the restored file against authenticated metadata/digest.
+ * Authenticates a VLT1 encrypted output by reopening the exact URI and validating
+ * its metadata, every record, final authenticator, and EOF.
+ *
+ * The password buffer is a short-lived copy owned by the caller. Implementations
+ * must not retain it and should use it only synchronously during this call.
+ * This verifier contract is for encrypted VLT1 outputs, not restored plaintext files.
  */
 fun interface StorageOutputVerifier {
-    fun verify(outputUri: String): Boolean
+    fun verify(outputUri: String, passwordUtf8: ByteArray): Boolean
 }
