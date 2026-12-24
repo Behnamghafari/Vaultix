@@ -56,7 +56,8 @@ class InterruptedUnlockRecovery(
         val exactOutputUri = item.outputUri
             ?: return InterruptedUnlockRecoveryResult.NO_JOURNALED_OUTPUT
 
-        if (!pendingOutputRecovery.cleanupJournaledPendingOutput(exactOutputUri)) {
+        val cleanup = pendingOutputRecovery.reconcileJournaledPendingOutput(exactOutputUri)
+        if (cleanup == ir.behnamghafari.vaultix.storage.JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN) {
             return InterruptedUnlockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE
         }
 
