@@ -15,7 +15,7 @@ internal object MediaStoreRecoveryMarker {
         require(itemId.isNotBlank()) { "Operation item ID is required" }
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(itemId.toByteArray(StandardCharsets.UTF_8))
-        val token = digest.take(16).joinToString("") { byte ->
+        val token = digest.joinToString("") { byte ->
             "%02x".format(byte.toInt() and 0xff)
         }
         return ".vaultix-pending-$token.tmp"

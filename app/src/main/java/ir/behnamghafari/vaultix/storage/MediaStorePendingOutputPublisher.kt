@@ -87,14 +87,25 @@ interface PendingMediaStoreGateway {
     fun isPendingOwnedBy(uri: String, packageName: String): Boolean = false
 
     /**
-     * Finds a pending row by its deterministic, operation-specific marker.
-     * Implementations must also verify OWNER_PACKAGE_NAME and IS_PENDING.
+     * Finds a pending row by its deterministic, operation-specific staging display name.
+     * Implementations must also verify OWNER_PACKAGE_NAME and IS_PENDING, and reject
+     * ambiguous matches.
      */
     fun findPendingOwnedByMarker(
         displayName: String,
         relativePath: String,
         packageName: String
     ): String? = null
+
+    /**
+     * Renames this exact owned pending row after its bytes have been authenticated.
+     * Implementations must keep it pending and verify the exact final name and path.
+     */
+    fun renamePendingOutput(
+        uri: String,
+        displayName: String,
+        relativePath: String
+    ): Boolean = false
 }
 
 /** Android MediaStore implementation. */
@@ -171,7 +182,9 @@ class ContentResolverPendingMediaStoreGateway(
                     cursor.getInt(pendingIndex) != 1 ||
                     cursor.getString(ownerIndex) != this.packageName
                 ) return@use null
-                Uri.withAppendedPath(collection, cursor.getLong(idIndex).toString()).toString()
+                val id = cursor.getLong(idIndex)
+                if (cursor.moveToNext()) return@use null
+                Uri.withAppendedPath(collection, id.toString()).toString()
             }
         }.getOrNull()
     }
@@ -190,6 +203,41 @@ class ContentResolverPendingMediaStoreGateway(
                 pendingIndex >= 0 && ownerIndex >= 0 &&
                     cursor.getInt(pendingIndex) == 1 &&
                     cursor.getString(ownerIndex) == this.packageName
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    override fun renamePendingOutput(
+        uri: String,
+        displayName: String,
+        relativePath: String
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        if (exists(displayName, relativePath)) return false
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+        }
+        if (contentResolver.update(Uri.parse(uri), values, null, null) != 1) return false
+
+        val projection = arrayOf(
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME
+        )
+        return runCatching {
+            contentResolver.query(Uri.parse(uri), projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use false
+                val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val pathIndex = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                val pendingIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                val ownerIndex = cursor.getColumnIndex(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+                nameIndex >= 0 && pathIndex >= 0 && pendingIndex >= 0 && ownerIndex >= 0 &&
+                    cursor.getString(nameIndex) == displayName &&
+                    cursor.getString(pathIndex) == relativePath &&
+                    cursor.getInt(pendingIndex) == 1 &&
+                    cursor.getString(ownerIndex) == this.packageName &&
+                    !cursor.moveToNext()
             } ?: false
         }.getOrDefault(false)
     }

@@ -5,21 +5,18 @@ import java.io.File
 /**
  * MediaStore publisher that journals the exact pending URI before writing any bytes.
  *
- * The callback must durably persist [uri] (normally through VaultOperationDao) and
- * return true only when exactly one journal row was updated. A false result aborts
- * publication and the pending row is cleaned up. The URI is immutable for the
- * operation; retries must reconcile the journaled URI rather than create a replacement.
- *
- * There is an unavoidable process-death window between MediaStore insertion and the
- * callback's durable write. A pending row created in that window is unjournaled and
- * must be handled by a separately designed, ownership-verified orphan reconciliation
- * process. This class does not claim to close that window.
+ * A deterministic staging display name makes the insert-before-journal crash window
+ * discoverable. After the URI is durably journaled and the encrypted bytes authenticate,
+ * the exact still-pending row is renamed to the requested user-facing name and then
+ * published. A crash before journaling leaves the marker name; a crash after journaling
+ * can be reconciled by the exact persisted URI, including after the rename.
  */
 class JournaledMediaStorePendingOutputPublisher(
     private val gateway: PendingMediaStoreGateway
 ) {
     suspend fun publish(
         encryptedSource: File,
+        operationItemId: String,
         displayName: String,
         mimeType: String,
         relativePath: String,
@@ -30,6 +27,7 @@ class JournaledMediaStorePendingOutputPublisher(
         require(encryptedSource.isFile && encryptedSource.canRead()) {
             "Encrypted source is not readable"
         }
+        require(operationItemId.isNotBlank()) { "Operation item ID is required" }
         require(displayName.isNotBlank() && displayName.length <= 255 &&
             displayName.none { it == '/' || it.code == 92 || it.code == 0 }) {
             "Invalid output display name"
@@ -40,7 +38,12 @@ class JournaledMediaStorePendingOutputPublisher(
             "An item with this name already exists in the destination"
         }
 
-        val uri = gateway.createPending(displayName, mimeType, relativePath)
+        val recoveryMarker = MediaStoreRecoveryMarker.forOperationItem(operationItemId)
+        require(!gateway.exists(recoveryMarker, relativePath)) {
+            "A pending recovery marker already exists; recovery is required before retry"
+        }
+
+        val uri = gateway.createPending(recoveryMarker, mimeType, relativePath)
             ?: throw IllegalStateException("MediaStore did not create a pending output")
         var published = false
         try {
@@ -55,6 +58,9 @@ class JournaledMediaStorePendingOutputPublisher(
 
             check(verifier.verify(uri, passwordUtf8)) {
                 "MediaStore output failed VLT1 authentication"
+            }
+            check(gateway.renamePendingOutput(uri, displayName, relativePath)) {
+                "MediaStore could not safely assign the final output name"
             }
             check(gateway.publish(uri)) {
                 "MediaStore could not make the verified output visible"
