@@ -94,6 +94,16 @@ fun interface Vlt1KeyDeriver {
     ): ByteArray
 }
 
+data class VerifiedVlt1EncryptedFile(val file: File) : AutoCloseable {
+    init {
+        require(file.isFile) { "Verified encrypted staging file is missing" }
+    }
+
+    override fun close() {
+        file.delete()
+    }
+}
+
 data class VerifiedVlt1Plaintext(val file: File, val metadata: Vlt1Metadata) : AutoCloseable {
     override fun close() {
         file.delete()
@@ -121,14 +131,44 @@ class Vlt1Container(
         require(source.isFile && source.canRead()) { "Source file is not readable" }
         require(source.canonicalFile != encryptedOutput.canonicalFile) { "Source and output must differ" }
         require(!encryptedOutput.exists()) { "Encrypted output already exists" }
-        require(verificationTempDirectory.isDirectory && verificationTempDirectory.canWrite()) {
-            "A private writable verification directory is required"
-        }
         val parent = encryptedOutput.absoluteFile.parentFile
             ?: throw IllegalArgumentException("Output parent directory is required")
         require(parent.isDirectory && parent.canWrite()) { "Output directory is not writable" }
 
-        val tempOutput = File(parent, ".${encryptedOutput.name}.${UUID.randomUUID()}.part")
+        val verified = encryptToVerifiedTemp(
+            source = source,
+            passwordUtf8 = passwordUtf8,
+            verificationTempDirectory = verificationTempDirectory,
+            stagingDirectory = parent,
+            mimeType = mimeType
+        )
+        return verified.use {
+            AtomicOutputPublisher.publishNoReplace(it.file, encryptedOutput)
+        }
+    }
+
+    /**
+     * Produces a complete VLT1 file in private app storage and authenticates it by
+     * decrypting it back before returning. The returned file is not yet published
+     * to a user-visible destination; callers must publish it transactionally and
+     * close the handle to remove the private staging file.
+     */
+    fun encryptToVerifiedTemp(
+        source: File,
+        passwordUtf8: ByteArray,
+        verificationTempDirectory: File,
+        stagingDirectory: File,
+        mimeType: String? = null
+    ): VerifiedVlt1EncryptedFile {
+        require(source.isFile && source.canRead()) { "Source file is not readable" }
+        require(stagingDirectory.isDirectory && stagingDirectory.canWrite()) {
+            "A private writable staging directory is required"
+        }
+        require(verificationTempDirectory.isDirectory && verificationTempDirectory.canWrite()) {
+            "A private writable verification directory is required"
+        }
+
+        val tempOutput = File(stagingDirectory, "vaultix-${UUID.randomUUID()}.vltx.tmp")
         val header = newHeader()
         val metadata = Vlt1Metadata(
             originalDisplayName = source.name,
@@ -214,8 +254,7 @@ class Vlt1Container(
             } finally {
                 verified.close()
             }
-            AtomicOutputPublisher.publishNoReplace(tempOutput, encryptedOutput)
-            return encryptedOutput
+            return VerifiedVlt1EncryptedFile(tempOutput)
         } catch (failure: Throwable) {
             tempOutput.delete()
             throw failure
