@@ -5,6 +5,9 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import java.io.FileNotFoundException
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 
 /**
  * SAF/content:// implementation of non-destructive storage inspection.
@@ -27,8 +30,12 @@ class ContentResolverStorageAccess(
 
         return try {
             val persisted = contentResolver.persistedUriPermissions
-            val hasReadGrant = persisted.any { it.uri == parsed && it.isReadPermission }
-            val hasWriteGrant = persisted.any { it.uri == parsed && it.isWritePermission }
+            val hasReadGrant = persisted.any {
+                it.isReadPermission && PersistedSafGrantMatcher.matches(uri, it.uri.toString())
+            }
+            val hasWriteGrant = persisted.any {
+                it.isWritePermission && PersistedSafGrantMatcher.matches(uri, it.uri.toString())
+            }
 
             var displayName: String? = null
             var sizeBytes: Long? = null
@@ -122,4 +129,61 @@ class ContentResolverStorageAccess(
             isDirectory = null,
             failure = failure
         )
+}
+
+/**
+ * Matches an exact persisted URI or a document URI that is a child of the
+ * same persisted SAF tree. Provider authority and decoded tree ID must match.
+ * A plain /document/{id} URI never inherits a /tree/{id} grant.
+ */
+internal object PersistedSafGrantMatcher {
+
+    fun matches(targetUri: String, persistedUri: String): Boolean {
+        if (targetUri == persistedUri) return true
+
+        val target = parse(targetUri) ?: return false
+        val persisted = parse(persistedUri) ?: return false
+
+        if (!target.scheme.equals("content", ignoreCase = true) ||
+            !persisted.scheme.equals("content", ignoreCase = true) ||
+            !target.rawAuthority.equals(persisted.rawAuthority, ignoreCase = true)
+        ) {
+            return false
+        }
+
+        val targetSegments = pathSegments(target.rawPath) ?: return false
+        val persistedSegments = pathSegments(persisted.rawPath) ?: return false
+
+        // Child document URI: /tree/{treeId}/document/{documentId}
+        if (targetSegments.size != 4 ||
+            targetSegments[0] != "tree" ||
+            targetSegments[2] != "document"
+        ) {
+            return false
+        }
+
+        // Persisted tree URI: /tree/{treeId}
+        if (persistedSegments.size != 2 || persistedSegments[0] != "tree") {
+            return false
+        }
+
+        val targetTreeId = decode(targetSegments[1]) ?: return false
+        val persistedTreeId = decode(persistedSegments[1]) ?: return false
+        return targetTreeId == persistedTreeId
+    }
+
+    private fun parse(value: String): URI? =
+        runCatching { URI(value) }.getOrNull()
+
+    private fun pathSegments(rawPath: String?): List<String>? {
+        if (rawPath.isNullOrEmpty() || !rawPath.startsWith("/")) return null
+        return rawPath.split('/').drop(1).takeIf { segments ->
+            segments.none { it.isEmpty() }
+        }
+    }
+
+    private fun decode(value: String): String? =
+        runCatching {
+            URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8.name())
+        }.getOrNull()
 }
