@@ -18,14 +18,16 @@ class JournaledMediaStorePendingOutputPublisherTest {
     val temporaryFolder = TemporaryFolder()
 
     @Test
-    fun persistsExactUriBeforeOpeningOutputAndVerifiesBeforePublishing() = runBlocking {
+    fun persistsExactUriVerifiesThenRenamesAndPublishes() = runBlocking {
         val source = sourceFile()
         val gateway = FakeGateway()
         var journaledUri: String? = null
         var verifierCalled = false
+        val operationItemId = "operation-item-84"
 
         val result = publisher(gateway).publish(
             source,
+            operationItemId,
             "archive.vltx",
             "application/octet-stream",
             "Documents/Vaultix/",
@@ -35,18 +37,22 @@ class JournaledMediaStorePendingOutputPublisherTest {
                 assertEquals(FakeGateway.URI, uri)
                 assertArrayEquals(source.readBytes(), gateway.bytes.toByteArray())
                 assertFalse(gateway.published)
+                assertEquals(null, gateway.renamedDisplayName)
                 true
             }
         ) { uri ->
             assertEquals(FakeGateway.URI, uri)
             assertEquals(0, gateway.openOutputCalls)
-            assertTrue(gateway.bytes.size() == 0)
+            assertEquals(0, gateway.bytes.size())
             journaledUri = uri
             true
         }
 
         assertEquals(FakeGateway.URI, result)
         assertEquals(FakeGateway.URI, journaledUri)
+        assertEquals(MediaStoreRecoveryMarker.forOperationItem(operationItemId), gateway.createdDisplayName)
+        assertEquals("archive.vltx", gateway.renamedDisplayName)
+        assertEquals(1, gateway.renameCalls)
         assertEquals(1, gateway.openOutputCalls)
         assertTrue(verifierCalled)
         assertTrue(gateway.published)
@@ -61,6 +67,7 @@ class JournaledMediaStorePendingOutputPublisherTest {
             runBlocking {
                 publisher(gateway).publish(
                     sourceFile(),
+                    "item-85",
                     "archive.vltx",
                     "application/octet-stream",
                     "Documents/Vaultix/",
@@ -74,6 +81,7 @@ class JournaledMediaStorePendingOutputPublisherTest {
         assertEquals(0, gateway.bytes.size())
         assertTrue(gateway.deleted)
         assertFalse(gateway.published)
+        assertEquals(null, gateway.renamedDisplayName)
     }
 
     @Test
@@ -84,6 +92,7 @@ class JournaledMediaStorePendingOutputPublisherTest {
             runBlocking {
                 publisher(gateway).publish(
                     sourceFile(),
+                    "item-86",
                     "archive.vltx",
                     "application/octet-stream",
                     "Documents/Vaultix/",
@@ -95,6 +104,30 @@ class JournaledMediaStorePendingOutputPublisherTest {
 
         assertTrue(gateway.deleted)
         assertFalse(gateway.published)
+        assertEquals(null, gateway.renamedDisplayName)
+    }
+
+    @Test
+    fun failedFinalRenameNeverPublishesAndCleansPendingRow() = runBlocking {
+        val gateway = FakeGateway().apply { renameSucceeds = false }
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                publisher(gateway).publish(
+                    sourceFile(),
+                    "item-87",
+                    "archive.vltx",
+                    "application/octet-stream",
+                    "Documents/Vaultix/",
+                    PASSWORD,
+                    StorageOutputVerifier { _, _ -> true }
+                ) { true }
+            }
+        }
+
+        assertEquals(1, gateway.renameCalls)
+        assertFalse(gateway.published)
+        assertTrue(gateway.deleted)
     }
 
     private fun publisher(gateway: FakeGateway) =
@@ -109,16 +142,28 @@ class JournaledMediaStorePendingOutputPublisherTest {
         var published = false
         var deleted = false
         var openOutputCalls = 0
+        var createdDisplayName: String? = null
+        var renamedDisplayName: String? = null
+        var renameCalls = 0
+        var renameSucceeds = true
         val bytes = ByteArrayOutputStream()
 
         override fun exists(displayName: String, relativePath: String) = false
 
-        override fun createPending(displayName: String, mimeType: String, relativePath: String): String =
-            URI
+        override fun createPending(displayName: String, mimeType: String, relativePath: String): String {
+            createdDisplayName = displayName
+            return URI
+        }
 
         override fun openOutput(uri: String): OutputStream {
             openOutputCalls++
             return bytes
+        }
+
+        override fun renamePendingOutput(uri: String, displayName: String, relativePath: String): Boolean {
+            renameCalls++
+            if (renameSucceeds) renamedDisplayName = displayName
+            return renameSucceeds
         }
 
         override fun publish(uri: String): Boolean {

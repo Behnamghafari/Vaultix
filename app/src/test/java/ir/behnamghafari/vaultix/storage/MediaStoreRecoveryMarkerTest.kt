@@ -29,7 +29,7 @@ class MediaStoreRecoveryMarkerTest {
         val marker = MediaStoreRecoveryMarker.forOperationItem(itemId)
 
         assertFalse(marker.contains(itemId))
-        assertEquals(true, marker.matches(Regex("""\.vaultix-pending-[0-9a-f]{32}\.tmp""")))
+        assertEquals(true, marker.matches(Regex("""\.vaultix-pending-[0-9a-f]{64}\.tmp""")))
     }
 
     @Test
