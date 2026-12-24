@@ -33,6 +33,9 @@ abstract class VaultOperationDao {
     @Query("SELECT * FROM vault_operations WHERE id = :operationId LIMIT 1")
     abstract suspend fun getOperation(operationId: String): VaultOperationEntity?
 
+    @Query("SELECT * FROM vault_operation_items WHERE id = :itemId LIMIT 1")
+    abstract suspend fun getItem(itemId: String): VaultOperationItemEntity?
+
     @Query("SELECT * FROM vault_operation_items WHERE operationId = :operationId ORDER BY createdAtEpochMs, id")
     abstract suspend fun getItems(operationId: String): List<VaultOperationItemEntity>
 
@@ -41,6 +44,25 @@ abstract class VaultOperationDao {
 
     @Query("SELECT * FROM vault_operation_items WHERE operationId = :operationId ORDER BY createdAtEpochMs, id")
     abstract fun observeItems(operationId: String): Flow<List<VaultOperationItemEntity>>
+
+    /**
+     * Persists the exact provider URI immediately after a pending output is created.
+     * The caller must not write bytes or make the row visible until this returns 1.
+     * outputUri is write-once so a retry cannot silently redirect a journal item.
+     */
+    @Query("""
+        UPDATE vault_operation_items
+        SET outputUri = :outputUri, updatedAtEpochMs = :updatedAtEpochMs, errorCode = NULL
+        WHERE id = :itemId
+          AND status = :expectedStatus
+          AND outputUri IS NULL
+    """)
+    abstract suspend fun recordPendingOutputUri(
+        itemId: String,
+        expectedStatus: OperationItemStatus,
+        outputUri: String,
+        updatedAtEpochMs: Long
+    ): Int
 
     @Query("""
         UPDATE vault_operations
