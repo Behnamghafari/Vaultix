@@ -74,6 +74,36 @@ class Vlt1ContainerTest {
     }
 
     @Test
+    fun encryptToVerifiedTempPreservesProviderDisplayNameInsteadOfPrivateStagingName() {
+        val container = Vlt1Container(testKdf)
+        val source = File(temp.root, "vaultix-source-random.tmp").apply { writeText("original bytes") }
+        val staged = container.encryptToVerifiedTemp(
+            source = source,
+            passwordUtf8 = "staging-pass".toByteArray(),
+            verificationTempDirectory = temp.root,
+            stagingDirectory = temp.root,
+            mimeType = "text/plain",
+            originalDisplayName = "Quarterly report.txt",
+            originalModifiedTimeMillis = null
+        )
+
+        try {
+            container.decryptToPrivateTemp(
+                staged.file,
+                "staging-pass".toByteArray(),
+                temp.root
+            ).use { restored ->
+                assertEquals("Quarterly report.txt", restored.metadata.originalDisplayName)
+                assertEquals(null, restored.metadata.originalModifiedTimeMillis)
+                assertEquals("text/plain", restored.metadata.mimeType)
+                assertEquals("original bytes", restored.file.readText())
+            }
+        } finally {
+            staged.close()
+        }
+    }
+
+    @Test
     fun atomicPublisherPublishesCompleteFileAndRemovesTemporaryName() {
         val verifiedTemp = File(temp.root, ".result.vltx.part").apply {
             writeBytes(ByteArray(4096) { (it * 13).toByte() })
