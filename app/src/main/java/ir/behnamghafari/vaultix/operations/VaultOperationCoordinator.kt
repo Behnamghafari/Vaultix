@@ -323,6 +323,26 @@ class VaultOperationCoordinator(
             interrupted + recoveryRequired
         }
 
+
+    /**
+     * Reconciles interrupted encryption operations. Only the exact journaled pending
+     * encrypted output may be removed, and only after provider ownership is confirmed.
+     */
+    suspend fun recoverInterruptedLocks(): List<Pair<String, InterruptedLockRecoveryResult>> =
+        withContext(Dispatchers.IO) {
+            val recovery = InterruptedLockRecovery(
+                journal = RoomInterruptedLockRecoveryJournal(dao),
+                pendingOutputRecovery = PendingMediaStoreRecovery(gateway, appContext.packageName)
+            )
+            val interrupted = dao.getInterruptedLockOperations().map { operation ->
+                operation.id to recovery.cleanupPendingOutputAndPrepareRetry(operation.id)
+            }
+            val recoveryRequired = dao.getRecoveryRequiredLockOperations().map { operation ->
+                operation.id to recovery.cleanupRecoveryRequiredLockAndPrepareRetry(operation.id)
+            }
+            interrupted + recoveryRequired
+        }
+
     private fun privateDirectory(name: String): File {
         val directory = File(appContext.filesDir, "vaultix/$name")
         check((directory.isDirectory || directory.mkdirs()) && directory.canWrite()) {
