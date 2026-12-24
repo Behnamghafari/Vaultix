@@ -182,7 +182,9 @@ class Vlt1Container(
         passwordUtf8: ByteArray,
         verificationTempDirectory: File,
         stagingDirectory: File,
-        mimeType: String? = null
+        mimeType: String? = null,
+        originalDisplayName: String = source.name,
+        originalModifiedTimeMillis: Long? = source.lastModified().takeIf { it > 0 }
     ): VerifiedVlt1EncryptedFile {
         require(source.isFile && source.canRead()) { "Source file is not readable" }
         require(stagingDirectory.isDirectory && stagingDirectory.canWrite()) {
@@ -195,10 +197,10 @@ class Vlt1Container(
         val tempOutput = File(stagingDirectory, "vaultix-${UUID.randomUUID()}.vltx.tmp")
         val header = newHeader()
         val metadata = Vlt1Metadata(
-            originalDisplayName = source.name,
+            originalDisplayName = originalDisplayName,
             mimeType = mimeType,
             originalSizeBytes = source.length(),
-            originalModifiedTimeMillis = source.lastModified().takeIf { it > 0 }
+            originalModifiedTimeMillis = originalModifiedTimeMillis
         )
         val metadataPlain = Vlt1MetadataCodec.encode(metadata)
         val key = keyDeriver.derive(
