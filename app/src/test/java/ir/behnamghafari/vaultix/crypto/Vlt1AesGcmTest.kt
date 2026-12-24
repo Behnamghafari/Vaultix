@@ -60,12 +60,25 @@ class Vlt1AesGcmTest {
     }
 
     @Test
+    fun payloadNonceSupportsUpperHalfOfUnsignedWireIndexRange() {
+        val maximum = Vlt1AesGcm.MAX_PAYLOAD_RECORD_INDEX
+        val expected = prefix + byteArrayOf(-1, -1, -1, -2)
+        assertArrayEquals(expected, Vlt1AesGcm.payloadNonce(prefix, maximum))
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1AesGcm.payloadNonce(prefix, maximum + 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1AesGcm.payloadNonce(prefix, -1L)
+        }
+    }
+
+    @Test
     fun payloadNonceEncodesNonNegativeIndexAsBigEndian() {
         val expected = prefix + ByteBuffer.allocate(4)
             .order(ByteOrder.BIG_ENDIAN)
             .putInt(0x01020304)
             .array()
-        assertArrayEquals(expected, Vlt1AesGcm.payloadNonce(prefix, 0x01020304))
+        assertArrayEquals(expected, Vlt1AesGcm.payloadNonce(prefix, 0x01020304L))
         assertArrayEquals(
             prefix + byteArrayOf(-1, -1, -1, -1),
             Vlt1AesGcm.metadataNonce(prefix)
