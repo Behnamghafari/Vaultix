@@ -7,7 +7,10 @@ object OperationStateMachine {
             OperationStatus.OUTPUT_VERIFIED,
             OperationStatus.ENCRYPTION_FAILED_RETRYABLE
         ),
-        OperationStatus.OUTPUT_VERIFIED to setOf(OperationStatus.SOURCE_DELETE_REQUESTED),
+        OperationStatus.OUTPUT_VERIFIED to setOf(
+            OperationStatus.COMPLETED,
+            OperationStatus.SOURCE_DELETE_REQUESTED
+        ),
         OperationStatus.SOURCE_DELETE_REQUESTED to setOf(
             OperationStatus.SOURCE_REMOVED,
             OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE
@@ -23,7 +26,10 @@ object OperationStateMachine {
             OperationStatus.RESTORED_OUTPUT_VERIFIED,
             OperationStatus.DECRYPTION_FAILED_RETRYABLE
         ),
-        OperationStatus.RESTORED_OUTPUT_VERIFIED to setOf(OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED),
+        OperationStatus.RESTORED_OUTPUT_VERIFIED to setOf(
+            OperationStatus.COMPLETED,
+            OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED
+        ),
         OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED to setOf(
             OperationStatus.ENCRYPTED_SOURCE_REMOVED,
             OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
