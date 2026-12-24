@@ -5,7 +5,7 @@
 `MediaStorePendingOutputPublisher` implements a staged publication for encrypted VLT1
 outputs:
 
-1. Validate the source, display name, MIME type, and relative path.
+1. Validate the encrypted source, final display name, MIME type, and relative path.
 2. Perform a destination-name preflight check.
 3. Insert a new MediaStore row with `IS_PENDING=1`.
 4. Copy the already encrypted VLT1 bytes into that row and close the output stream.
@@ -19,28 +19,29 @@ A pending row is not exposed to ordinary media consumers before publication. The
 is newly inserted and is never opened in replacement mode for an existing item.
 MediaStore does not provide a portable unique constraint on display name plus relative
 path; the preflight check rejects existing collisions, but a concurrent creator can still
-create a second row with the same name. This is a naming ambiguity, not replacement of
-the existing row. A future coordinator must surface that limitation.
+create a second row with the same name. The publisher must fail closed if the provider
+cannot preserve and verify the exact requested name.
 
-The publisher is currently a storage primitive; it is not yet connected to the batch
-queue or UI. The journaled publisher persists the exact URI after row insertion, but a
-process can still die between insertion and that journal write.
+The journaled publisher closes the insert-before-journal recovery gap without exposing an
+internal filename to the user. The operation-item journal row must exist before
+publication begins. The publisher derives a deterministic staging name from that item ID,
+inserts the MediaStore row under that name, and persists the exact content URI before
+writing bytes. If the process dies between insert and URI persistence, startup recovery
+can find the exact staging name and relative path, then verify package ownership and
+`IS_PENDING=1` before deletion.
 
-To make that narrow gap recoverable, a coordinator must create the operation-item journal
-row before insertion and use
-`MediaStoreRecoveryMarker.forOperationItem(itemId)` as the pending row's exact
-`DISPLAY_NAME`. Startup recovery may then call
-`PendingMediaStoreRecovery.cleanupUnjournaledPendingOutput(itemId, relativePath)`
-only for a journal item whose `outputUri` is still null. The Android gateway searches
-the exact marker and relative path and returns a candidate only when
-`IS_PENDING=1` and `OWNER_PACKAGE_NAME` matches this application. Recovery rechecks
-the exact URI's pending ownership before attempting deletion. It never searches by a
-user-facing filename. The coordinator integration that guarantees every MediaStore
-insert uses this marker is still pending; until that is wired and tested end-to-end,
-orphan recovery is a tested primitive, not a complete crash-recovery guarantee.
+After the URI is durably journaled, the publisher copies and authenticates the complete
+encrypted container. It then renames that same URI to the requested user-facing display
+name while the row is still pending, verifies the exact name/path, and only then clears
+`IS_PENDING`. A crash after URI journaling (including after the rename) is recoverable
+through the exact journaled URI. A crash before URI journaling leaves the deterministic
+staging name available to orphan recovery. Ambiguous marker matches, failed ownership
+checks, failed rename verification, and provider errors all fail closed.
 
-The publisher accepts an already encrypted temporary File and does not delete the
-user's source.
+The journaled publisher is a storage primitive; it is not yet connected to the batch
+queue or UI. Its recovery path must be integrated into startup reconciliation before
+the feature is enabled end-to-end. The publisher accepts an already encrypted temporary
+File and does not delete the user's source.
 
 ## SAF document providers
 
@@ -59,8 +60,8 @@ be provider-specific and explicitly establish all of these properties:
 - Publish with a provider operation whose documented behavior is atomic and does not
   replace an existing document.
 - Verify the final URI and exact display name after publication.
-- If any guarantee is unavailable or a permission is revoked, fail closed and retain
-  the original source and any verified encrypted copy.
+- If any guarantee is unavailable or a permission is revoked, fail closed and retain the
+  original source and any verified encrypted copy.
 
 Until a selected provider can satisfy that contract, SAF output publication remains
 unsupported rather than falling back to an unsafe write. SAF read/inspection and VLT1
@@ -69,11 +70,13 @@ stream verification remain separate supported capabilities.
 ## Required integration tests
 
 - MediaStore row remains pending until full VLT1 verification succeeds.
-- Failed copy, failed authentication, failed visibility update, and provider exceptions
-  attempt pending-row cleanup.
+- Failed copy, failed authentication, failed final rename, failed visibility update, and
+  provider exceptions attempt pending-row cleanup.
 - Existing display-name collision is rejected before row creation.
-- Process death leaves only a pending row, which startup cleanup can identify without
-  deleting a published row.
+- Process death before URI journaling leaves only a marker-named pending row that startup
+  cleanup can identify without deleting a published row.
+- Process death after URI journaling is recoverable by the exact persisted URI, even after
+  the pending row has been renamed to its user-facing name.
 - Real-device tests cover Android 10 through current supported Android versions.
 - SAF adapters are tested per provider for collision races, rename semantics, revocation,
   and process death before being enabled.
