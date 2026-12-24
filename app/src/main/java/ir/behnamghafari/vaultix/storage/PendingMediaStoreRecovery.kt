@@ -1,10 +1,13 @@
 package ir.behnamghafari.vaultix.storage
 
 /**
- * Reconciles an interrupted publication using only the exact URI persisted in Room.
+ * Reconciles interrupted MediaStore publication.
  *
- * It never searches by display name and never deletes visible rows. The provider must
- * confirm both IS_PENDING=1 and ownership by this app before deletion is attempted.
+ * Journaled cleanup uses the exact persisted URI. Orphan cleanup uses a deterministic
+ * marker derived from an operation-item ID that was durably created before MediaStore
+ * insertion. The gateway must match the exact marker/path and confirm both package
+ * ownership and IS_PENDING before returning a URI. Visible or unowned rows are never
+ * deleted.
  */
 class PendingMediaStoreRecovery(
     private val gateway: PendingMediaStoreGateway,
@@ -25,5 +28,33 @@ class PendingMediaStoreRecovery(
         if (!isOwnedPending) return false
 
         return runCatching { gateway.delete(outputUri) }.getOrDefault(false)
+    }
+
+    /**
+     * Cleans up the insert-before-journal crash window.
+     *
+     * Call only for an existing durable journal item whose outputUri is still null.
+     * The marker is deterministic, but the provider must independently confirm owner
+     * and pending state before this method attempts deletion.
+     */
+    fun cleanupUnjournaledPendingOutput(
+        operationItemId: String,
+        relativePath: String
+    ): Boolean {
+        if (operationItemId.isBlank() || relativePath.isBlank()) return false
+        val marker = MediaStoreRecoveryMarker.forOperationItem(operationItemId)
+        val uri = runCatching {
+            gateway.findPendingOwnedByMarker(marker, relativePath, packageName)
+        }.getOrNull() ?: return false
+
+        val parsed = runCatching { java.net.URI(uri) }.getOrNull() ?: return false
+        if (parsed.scheme != "content" || parsed.authority.isNullOrBlank()) return false
+
+        val stillOwnedPending = runCatching {
+            gateway.isPendingOwnedBy(uri, packageName)
+        }.getOrDefault(false)
+        if (!stillOwnedPending) return false
+
+        return runCatching { gateway.delete(uri) }.getOrDefault(false)
     }
 }
