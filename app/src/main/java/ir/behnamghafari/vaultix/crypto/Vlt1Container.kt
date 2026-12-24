@@ -211,7 +211,7 @@ class Vlt1Container(
                                     val recordHeader = recordHeader(nextIndex, count, FLAG_DATA)
                                     val cipherText = Vlt1AesGcm.encrypt(
                                         key,
-                                        Vlt1AesGcm.payloadNonce(header.noncePrefix, nextIndex.toInt()),
+                                        Vlt1AesGcm.payloadNonce(header.noncePrefix, nextIndex),
                                         Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader),
                                         plain
                                     )
@@ -233,7 +233,7 @@ class Vlt1Container(
                     val finalHeader = recordHeader(nextIndex, 0, FLAG_FINAL)
                     val finalTag = Vlt1AesGcm.encrypt(
                         key,
-                        Vlt1AesGcm.payloadNonce(header.noncePrefix, nextIndex.toInt()),
+                        Vlt1AesGcm.payloadNonce(header.noncePrefix, nextIndex),
                         Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, finalHeader),
                         ByteArray(0)
                     )
@@ -334,7 +334,7 @@ class Vlt1Container(
                                 val parsed = parseRecordHeader(recordHeader)
                                 require(parsed.index == expectedIndex) { "Non-sequential VLT1 record index" }
                                 require(parsed.index < MAX_RECORD_INDEX) { "VLT1 record index exhausted" }
-                                val nonce = Vlt1AesGcm.payloadNonce(header.noncePrefix, parsed.index.toInt())
+                                val nonce = Vlt1AesGcm.payloadNonce(header.noncePrefix, parsed.index)
                                 val aad = Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader)
                                 when (parsed.flags) {
                                     FLAG_DATA -> {
