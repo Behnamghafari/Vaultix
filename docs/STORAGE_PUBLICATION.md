@@ -38,6 +38,13 @@ through the exact journaled URI. A crash before URI journaling leaves the determ
 staging name available to orphan recovery. Ambiguous marker matches, failed ownership
 checks, failed rename verification, and provider errors all fail closed.
 
+All publishers, URI recorders, and recovery entry points share
+`MediaStoreInputPolicy`: names, MIME values, relative paths, and content URIs are
+validated consistently before provider or journal access. Relative paths reject traversal,
+empty interior segments, control characters, and backslashes. Journaled content URIs
+must be bounded, have a content scheme and authority, and contain no user-info, query,
+or fragment decoration.
+
 The journaled publisher is a storage primitive; it is not yet connected to the batch
 queue or UI. Its recovery path must be integrated into startup reconciliation before
 the feature is enabled end-to-end. The publisher accepts an already encrypted temporary
