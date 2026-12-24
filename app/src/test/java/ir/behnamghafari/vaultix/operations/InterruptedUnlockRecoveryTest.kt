@@ -89,7 +89,10 @@ class InterruptedUnlockRecoveryTest {
     @Test
     fun visibleOrUnownedOutputIsNeverDeletedOrMarkedRetryable() = runBlocking {
         val journal = FakeJournal()
-        val gateway = FakeGateway().apply { ownedPending = false }
+        val gateway = FakeGateway().apply {
+            ownedPending = false
+            inspection = ir.behnamghafari.vaultix.storage.PendingOutputInspection.PRESENT_BUT_NOT_OWNED_OR_VISIBLE
+        }
         val recovery = InterruptedUnlockRecovery(
             journal,
             PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
