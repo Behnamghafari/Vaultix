@@ -37,6 +37,7 @@ enum class RecoveryAction {
     MARK_SOURCE_REMOVED,
     RESUME_DECRYPTION,
     RETRY_DECRYPTION,
+    CLEANUP_PENDING_OUTPUT_AND_RETRY_DECRYPTION,
     MARK_RESTORED_OUTPUT_VERIFIED,
     REQUEST_ENCRYPTED_SOURCE_DELETION,
     RETRY_ENCRYPTED_SOURCE_DELETION,
@@ -127,6 +128,8 @@ object OperationRecoveryPlanner {
 
         OperationStatus.DECRYPTING ->
             when {
+                e.sourceExists && e.outputPending ->
+                    RecoveryAction.CLEANUP_PENDING_OUTPUT_AND_RETRY_DECRYPTION
                 e.sourceExists && !e.outputExists -> RecoveryAction.RETRY_DECRYPTION
                 e.sourceExists && e.outputCryptographicallyVerified ->
                     RecoveryAction.MARK_RESTORED_OUTPUT_VERIFIED
