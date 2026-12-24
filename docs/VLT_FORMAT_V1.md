@@ -64,7 +64,7 @@ The fixed header is followed by:
 3. Zero or more payload records.
 4. Exactly one authenticated final record.
 
-Metadata plaintext is UTF-8 JSON with a strict versioned schema. Required fields: metadataVersion, originalDisplayName, mimeType (nullable), originalSizeBytes, and originalModifiedTimeMillis (nullable). Optional fields must be explicitly versioned. Names are display metadata only: reject path separators, dot traversal names, NUL, and invalid lengths when restoring. Never trust metadata as an arbitrary filesystem path.
+Metadata plaintext is canonical UTF-8 JSON with a strict versioned schema. Required fields: metadataVersion (integer 1), originalDisplayName (string), mimeType (string or null), originalSizeBytes (non-negative integer), and originalModifiedTimeMillis (non-negative integer or null). Optional fields must be explicitly versioned. Readers reject duplicate keys, non-canonical encodings, wrong JSON value types, decimal or string-encoded integers, and extra or missing fields. Writers and readers use the same canonical field order and compact JSON serialization; readers verify that re-encoding the parsed schema produces the exact original metadata bytes. Names are display metadata only: reject path separators, dot traversal names, NUL, control characters, and invalid lengths when restoring. MIME values reject whitespace and control characters. Never trust metadata as an arbitrary filesystem path.
 
 Metadata nonce index is reserved as 0xFFFFFFFF. Metadata AAD is the exact 64-byte fixed header followed by the 4-byte metadata ciphertext length. The length includes the GCM tag. Reject metadata ciphertext lengths below 16 bytes or above the implementation's strict metadata cap (64 KiB).
 
