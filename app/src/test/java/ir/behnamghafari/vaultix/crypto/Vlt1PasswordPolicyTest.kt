@@ -25,7 +25,7 @@ class Vlt1PasswordPolicyTest {
         assertTrue(Vlt1PasswordPolicy.assess("12345678").isValid)
         assertEquals(8, Vlt1PasswordPolicy.assess(" 1234567").utf8Length)
         assertEquals(1024, Vlt1PasswordPolicy.assess("a".repeat(1024)).utf8Length)
-        assertEquals(8, Vlt1PasswordPolicy.assess("رمز۱۲۳").utf8Length)
+        assertEquals(12, Vlt1PasswordPolicy.assess("رمز۱۲۳").utf8Length)
     }
 
     @Test
