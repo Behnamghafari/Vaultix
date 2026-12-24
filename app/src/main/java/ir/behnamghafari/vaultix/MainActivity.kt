@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import ir.behnamghafari.vaultix.crypto.Vlt1PasswordPolicy
 import ir.behnamghafari.vaultix.data.VaultixDatabase
 import ir.behnamghafari.vaultix.operations.EncryptedOperationResult
+import ir.behnamghafari.vaultix.operations.DecryptedOperationResult
 import ir.behnamghafari.vaultix.operations.VaultOperationCoordinator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -97,12 +98,17 @@ private fun VaultixHome() {
     }
 
     var selectedForEncryption by remember { mutableStateOf<SelectedDocument?>(null) }
+    var selectedForDecryption by remember { mutableStateOf<SelectedDocument?>(null) }
     var showEncryptionDialog by remember { mutableStateOf(false) }
+    var showDecryptionDialog by remember { mutableStateOf(false) }
+    var decryptPassword by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var isEncrypting by remember { mutableStateOf(false) }
+    var isDecrypting by remember { mutableStateOf(false) }
     var operationError by remember { mutableStateOf<String?>(null) }
     var completedResult by remember { mutableStateOf<EncryptedOperationResult?>(null) }
+    var decryptedResult by remember { mutableStateOf<DecryptedOperationResult?>(null) }
 
     fun retainReadPermission(uri: Uri?): SelectedDocument? {
         if (uri == null) return null
@@ -125,6 +131,20 @@ private fun VaultixHome() {
             password = ""
             confirmPassword = ""
             showEncryptionDialog = true
+        }
+    }
+
+
+    val decryptPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) {
+        selectedForDecryption = retainReadPermission(it)
+        if (it != null) {
+            operationError = null
+            completedResult = null
+            decryptedResult = null
+            decryptPassword = ""
+            showDecryptionDialog = true
         }
     }
 
@@ -159,6 +179,42 @@ private fun VaultixHome() {
             } finally {
                 passwordBytes.fill(0)
                 isEncrypting = false
+            }
+        }
+    }
+
+
+    fun startDecryption() {
+        val selected = selectedForDecryption ?: return
+        val assessment = Vlt1PasswordPolicy.assess(decryptPassword)
+        if (!assessment.isValid || isDecrypting || isEncrypting) return
+
+        val passwordBytes = decryptPassword.toByteArray(Charsets.UTF_8)
+        decryptPassword = ""
+        showDecryptionDialog = false
+        operationError = null
+        completedResult = null
+        decryptedResult = null
+        isDecrypting = true
+
+        scope.launch {
+            try {
+                decryptedResult = coordinator.decryptSelectedDocument(
+                    sourceUri = selected.uri,
+                    passwordUtf8 = passwordBytes
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                operationError = when (failure) {
+                    is SecurityException -> "Vaultix no longer has permission to read this file. Select it again."
+                    is IllegalArgumentException -> "The password is incorrect or the selected file is not a valid VLT1 container."
+                    is java.io.IOException -> "Storage could not complete the restore. Check available space and try again."
+                    else -> "Decryption could not be completed. No restored file was published."
+                }
+            } finally {
+                passwordBytes.fill(0)
+                isDecrypting = false
             }
         }
     }
@@ -227,7 +283,7 @@ private fun VaultixHome() {
                 action = "CHOOSE FILE",
                 selected = selectedForEncryption?.uri?.lastPathSegment,
                 permissionRetained = selectedForEncryption?.persistedReadPermission,
-                enabled = !isEncrypting,
+                enabled = !isEncrypting && !isDecrypting,
                 onClick = {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                         operationError = "Secure output publishing currently requires Android 10 or later."
@@ -240,14 +296,20 @@ private fun VaultixHome() {
             ActionCard(
                 title = "Decrypt a file",
                 description = "Open a Vaultix .vltx container and restore its original contents.",
-                action = "COMING SOON",
-                selected = null,
-                permissionRetained = null,
-                enabled = false,
-                onClick = { }
+                action = "SELECT .VLTX FILE",
+                selected = selectedForDecryption?.uri?.lastPathSegment,
+                permissionRetained = selectedForDecryption?.persistedReadPermission,
+                enabled = !isEncrypting && !isDecrypting,
+                onClick = {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        operationError = "Secure output publishing currently requires Android 10 or later."
+                    } else {
+                        decryptPicker.launch(arrayOf("*/*"))
+                    }
+                }
             )
 
-            if (isEncrypting) {
+            if (isEncrypting || isDecrypting) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = VaultPanel,
@@ -260,7 +322,7 @@ private fun VaultixHome() {
                                 color = VaultBlue,
                                 strokeWidth = 2.dp
                             )
-                            Text("  Encrypting and verifying your file…", color = VaultSilver, fontSize = 13.sp)
+                            Text(if (isEncrypting) "  Encrypting and verifying your file…" else "  Decrypting and verifying your file…", color = VaultSilver, fontSize = 13.sp)
                         }
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
@@ -312,6 +374,39 @@ private fun VaultixHome() {
                 }
             }
 
+
+            decryptedResult?.let { result ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = VaultPanel,
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("FILE RESTORED AND VERIFIED", color = VaultBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(result.outputDisplayName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "The restored file was authenticated and saved. The encrypted source remains unchanged.",
+                            color = VaultMuted,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(Uri.parse(result.outputUri), "*/*")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                runCatching { context.startActivity(intent) }
+                                    .onFailure { operationError = "The restored file was saved, but no app could open it." }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("OPEN RESTORED FILE")
+                        }
+                    }
+                }
+            }
+
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = VaultPanel.copy(alpha = 0.72f),
@@ -339,6 +434,20 @@ private fun VaultixHome() {
                 textAlign = TextAlign.Center
             )
         }
+    }
+
+
+    if (showDecryptionDialog) {
+        DecryptionPasswordDialog(
+            fileName = selectedForDecryption?.uri?.lastPathSegment ?: "Encrypted file",
+            password = decryptPassword,
+            onPasswordChange = { decryptPassword = it },
+            onDismiss = {
+                decryptPassword = ""
+                showDecryptionDialog = false
+            },
+            onDecrypt = ::startDecryption
+        )
     }
 
     if (showEncryptionDialog) {
@@ -421,6 +530,52 @@ private fun EncryptionPasswordDialog(
         confirmButton = {
             Button(onClick = onEncrypt, enabled = canEncrypt) {
                 Text("ENCRYPT FILE")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("CANCEL") }
+        },
+        containerColor = VaultPanel,
+        titleContentColor = VaultSilver,
+        textContentColor = Color.White
+    )
+}
+
+
+@Composable
+private fun DecryptionPasswordDialog(
+    fileName: String,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onDecrypt: () -> Unit
+) {
+    val assessment = Vlt1PasswordPolicy.assess(password)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Unlock this file") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(fileName, color = VaultMuted, fontSize = 12.sp, maxLines = 2)
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                )
+                Text(
+                    "Enter the exact password used when this file was encrypted.",
+                    color = VaultMuted,
+                    fontSize = 11.sp
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDecrypt, enabled = assessment.isValid) {
+                Text("DECRYPT FILE")
             }
         },
         dismissButton = {
