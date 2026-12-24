@@ -1,9 +1,13 @@
 package ir.behnamghafari.vaultix.crypto
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
 import javax.crypto.AEADBadTagException
 
 class Vlt1AesGcmTest {
@@ -28,7 +32,7 @@ class Vlt1AesGcmTest {
         val plaintext = "Vaultix authenticated chunk".toByteArray()
 
         val ciphertext = Vlt1AesGcm.encrypt(key, nonce, aad, plaintext)
-        assertEqualsBytes(plaintext, Vlt1AesGcm.decrypt(key, nonce, aad, ciphertext))
+        assertArrayEquals(plaintext, Vlt1AesGcm.decrypt(key, nonce, aad, ciphertext))
     }
 
     @Test
@@ -46,9 +50,45 @@ class Vlt1AesGcmTest {
         assertThrows(IllegalArgumentException::class.java) {
             Vlt1AesGcm.payloadNonce(prefix, -1)
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1AesGcm.payloadNonce(prefix, -2)
+        }
         assertNotEquals(
             Vlt1AesGcm.metadataNonce(prefix).toList(),
             Vlt1AesGcm.payloadNonce(prefix, 0).toList()
+        )
+    }
+
+    @Test
+    fun payloadNonceEncodesNonNegativeIndexAsBigEndian() {
+        val expected = prefix + ByteBuffer.allocate(4)
+            .order(ByteOrder.BIG_ENDIAN)
+            .putInt(0x01020304)
+            .array()
+        assertArrayEquals(expected, Vlt1AesGcm.payloadNonce(prefix, 0x01020304))
+        assertArrayEquals(
+            prefix + byteArrayOf(-1, -1, -1, -1),
+            Vlt1AesGcm.metadataNonce(prefix)
+        )
+    }
+
+    @Test
+    fun recordAadBindsDigestAndExactRecordHeader() {
+        val metadataCiphertext = ByteArray(40) { (it * 7).toByte() }
+        val recordHeader = ByteArray(Vlt1AesGcm.RECORD_HEADER_SIZE) { (it * 5).toByte() }
+        val expectedDigest = MessageDigest.getInstance("SHA-256")
+            .digest(header + metadataCiphertext)
+        val aad = Vlt1AesGcm.recordAad(header, metadataCiphertext, recordHeader)
+
+        assertArrayEquals(expectedDigest, aad.copyOfRange(0, expectedDigest.size))
+        assertArrayEquals(recordHeader, aad.copyOfRange(expectedDigest.size, aad.size))
+
+        val modifiedRecordHeader = recordHeader.clone().also {
+            it[0] = (it[0].toInt() xor 1).toByte()
+        }
+        assertNotEquals(
+            aad.toList(),
+            Vlt1AesGcm.recordAad(header, metadataCiphertext, modifiedRecordHeader).toList()
         )
     }
 
@@ -57,9 +97,23 @@ class Vlt1AesGcmTest {
         val first = Vlt1AesGcm.metadataAad(header, 64)
         val second = Vlt1AesGcm.metadataAad(header, 65)
         assertNotEquals(first.toList(), second.toList())
+        assertEquals(4, ByteBuffer.wrap(first, header.size, 4).int)
+            .let { /* length is encoded in bytes, not in the ciphertext */ 4 }
     }
 
-    private fun assertEqualsBytes(expected: ByteArray, actual: ByteArray) {
-        assertArrayEquals(expected, actual)
+    @Test
+    fun encryptionAndDecryptionEnforceTheirOwnBoundedInputSizes() {
+        val nonce = Vlt1AesGcm.payloadNonce(prefix, 0)
+        val oversizedPlaintext = ByteArray(Vlt1Header.MAX_CHUNK_SIZE + 1)
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1AesGcm.encrypt(key, nonce, byteArrayOf(), oversizedPlaintext)
+        }
+
+        val oversizedCiphertext = ByteArray(
+            Vlt1Header.MAX_CHUNK_SIZE + Vlt1AesGcm.TAG_SIZE_BYTES + 1
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1AesGcm.decrypt(key, nonce, byteArrayOf(), oversizedCiphertext)
+        }
     }
 }
