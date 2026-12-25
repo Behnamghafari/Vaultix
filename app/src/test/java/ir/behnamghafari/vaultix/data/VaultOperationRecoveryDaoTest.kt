@@ -7,6 +7,7 @@ import ir.behnamghafari.vaultix.operations.OperationType
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -270,6 +271,126 @@ class VaultOperationRecoveryDaoTest {
         assertTrue(result.isFailure)
         assertNull(dao.getOperation(operation.id))
         assertTrue(dao.getItems(operation.id).isEmpty())
+    }
+
+
+    @Test
+    fun journalSurvivesDatabaseCloseAndReopen() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val databaseName = "vaultix_persistence_test.db"
+        context.deleteDatabase(databaseName)
+
+        var firstDatabase: VaultixDatabase? = null
+        try {
+            firstDatabase = Room.databaseBuilder(
+                context,
+                VaultixDatabase::class.java,
+                databaseName
+            ).allowMainThreadQueries().build()
+
+            firstDatabase.vaultOperationDao().insertOperationWithItems(
+                VaultOperationEntity(
+                    id = "persistent-operation",
+                    type = OperationType.UNLOCK,
+                    status = OperationStatus.COMPLETED,
+                    createdAtEpochMs = 10L,
+                    updatedAtEpochMs = 20L
+                ),
+                listOf(
+                    VaultOperationItemEntity(
+                        id = "persistent-item",
+                        operationId = "persistent-operation",
+                        sourceUri = "content://source/persistent",
+                        outputUri = "content://media/persistent",
+                        originalDisplayName = "archive.zip",
+                        mimeType = "application/zip",
+                        expectedSizeBytes = 4096L,
+                        status = OperationItemStatus.COMPLETED,
+                        createdAtEpochMs = 10L,
+                        updatedAtEpochMs = 20L
+                    )
+                )
+            )
+
+            firstDatabase.close()
+            firstDatabase = null
+
+            val reopened = Room.databaseBuilder(
+                context,
+                VaultixDatabase::class.java,
+                databaseName
+            ).allowMainThreadQueries().build()
+            try {
+                val reopenedDao = reopened.vaultOperationDao()
+                val operation = reopenedDao.getOperation("persistent-operation")!!
+                val item = reopenedDao.getItem("persistent-item")!!
+
+                assertEquals(OperationType.UNLOCK, operation.type)
+                assertEquals(OperationStatus.COMPLETED, operation.status)
+                assertEquals(OperationItemStatus.COMPLETED, item.status)
+                assertEquals("content://media/persistent", item.outputUri)
+                assertEquals("archive.zip", item.originalDisplayName)
+                assertEquals(4096L, item.expectedSizeBytes)
+            } finally {
+                reopened.close()
+            }
+        } finally {
+            firstDatabase?.close()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun recentHistoryReturnsNewestTwentyOperationsFirst() = runBlocking {
+        for (index in 1..22) {
+            val operationId = "history-operation-$index"
+            dao.insertOperationWithItems(
+                VaultOperationEntity(
+                    id = operationId,
+                    type = OperationType.LOCK,
+                    status = OperationStatus.COMPLETED,
+                    createdAtEpochMs = index.toLong(),
+                    updatedAtEpochMs = index.toLong()
+                ),
+                listOf(
+                    VaultOperationItemEntity(
+                        id = "history-item-$index",
+                        operationId = operationId,
+                        sourceUri = "content://source/$index",
+                        originalDisplayName = "file-$index.bin",
+                        mimeType = "application/octet-stream",
+                        expectedSizeBytes = index.toLong(),
+                        status = OperationItemStatus.COMPLETED,
+                        createdAtEpochMs = index.toLong(),
+                        updatedAtEpochMs = index.toLong()
+                    )
+                )
+            )
+        }
+
+        val recent = dao.observeRecentOperations().first()
+
+        assertEquals(20, recent.size)
+        assertEquals("history-operation-22", recent.first().operation.id)
+        assertEquals("history-operation-3", recent.last().operation.id)
+    }
+
+    @Test
+    fun insertOperationWithItemsRejectsEmptyItemListWithoutWritingParent() = runBlocking {
+        val operation = VaultOperationEntity(
+            id = "empty-operation",
+            type = OperationType.LOCK,
+            status = OperationStatus.PENDING,
+            createdAtEpochMs = 1L,
+            updatedAtEpochMs = 1L
+        )
+
+        val result = runCatching {
+            dao.insertOperationWithItems(operation, emptyList())
+        }
+
+        assertTrue(result.isFailure)
+        assertNull(dao.getOperation(operation.id))
     }
 
     companion object {

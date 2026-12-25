@@ -9,7 +9,7 @@ import androidx.room.TypeConverters
 @Database(
     entities = [VaultOperationEntity::class, VaultOperationItemEntity::class],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(VaultixConverters::class)
 abstract class VaultixDatabase : RoomDatabase() {

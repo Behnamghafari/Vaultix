@@ -34,7 +34,12 @@ android {
 
     testOptions { unitTests.isReturnDefaultValues = true }
 
-    kapt { correctErrorTypes = true }
+    kapt {
+        correctErrorTypes = true
+        arguments {
+            arg("room.schemaLocation", "$projectDir/schemas")
+        }
+    }
 }
 
 dependencies {

@@ -347,8 +347,7 @@ private fun VaultixHome() {
                 onClick = {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                         operationError = "Secure output publishing currently requires Android 10 or later."
-                    } else {
-                        encryptPicker.launch(arrayOf("*/*"))
+                    } else {                        encryptPicker.launch(arrayOf("*/*"))
                     }
                 }
             )
@@ -697,8 +696,7 @@ private fun ActionCard(
                     if (permissionRetained == true) {
                         "Read access retained for future operations"
                     } else {
-                        "Access may need to be granted again after leaving the app"
-                    },
+                        "Access may need to be granted again after leaving the app"                    },
                     color = VaultMuted,
                     fontSize = 10.sp
                 )
@@ -898,9 +896,8 @@ private fun DetailLine(label: String, value: String) {
 }
 
 private fun formatJalaliDate(timestamp: Long, pattern: String): String {
-    val locale = java.util.Locale("fa", "IR")
-    val formatter = android.icu.text.SimpleDateFormat(pattern, locale)
-    formatter.calendar = android.icu.util.PersianCalendar()
+    val persianLocale = android.icu.util.ULocale("fa_IR@calendar=persian")
+    val formatter = android.icu.text.SimpleDateFormat(pattern, persianLocale)
     return formatter.format(java.util.Date(timestamp))
 }
 
