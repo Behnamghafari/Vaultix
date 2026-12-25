@@ -355,6 +355,14 @@ class VaultOperationCoordinator(
     }
 
     /**
+     * Lists lock operations paused at the source-deletion checkpoint.
+     * Startup may surface these for password-gated user recovery, but must never
+     * resume deletion automatically because the encryption password is not persisted.
+     */
+    suspend fun getInterruptedSourceDeletionOperations(): List<VaultOperationEntity> =
+        withContext(Dispatchers.IO) { dao.getInterruptedSourceDeletionOperations() }
+
+    /**
      * Reconciles interrupted unlocks once at app startup. Only journaled pending
      * outputs that the provider confirms are still pending and owned by this app
      * can be deleted. Visible/unknown rows remain untouched for manual recovery.
