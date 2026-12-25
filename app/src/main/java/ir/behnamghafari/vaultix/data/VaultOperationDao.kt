@@ -187,6 +187,155 @@ abstract class VaultOperationDao {
         return true
     }
 
+
+    /**
+     * Persists deletion intent only after the output has been verified. A failed
+     * deletion can be retried from its dedicated state without repeating encryption.
+     */
+    @Transaction
+    open suspend fun requestSourceDeletion(operationId: String, itemId: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.LOCK ||
+            item.operationId != operationId
+        ) return false
+        val expectedOperation = when (operation.status) {
+            OperationStatus.OUTPUT_VERIFIED -> OperationStatus.OUTPUT_VERIFIED
+            OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE -> OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE
+            else -> return false
+        }
+        val expectedItem = when (item.status) {
+            OperationItemStatus.OUTPUT_VERIFIED -> OperationItemStatus.OUTPUT_VERIFIED
+            OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE -> OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE
+            else -> return false
+        }
+        if (compareAndSetStatus(operationId, expectedOperation, OperationStatus.SOURCE_DELETE_REQUESTED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, expectedItem, OperationItemStatus.SOURCE_DELETE_REQUESTED, now) == 1) {
+            "Source deletion intent could not be persisted for the operation item"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun markSourceRemoved(operationId: String, itemId: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.LOCK ||
+            operation.status != OperationStatus.SOURCE_DELETE_REQUESTED ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.SOURCE_DELETE_REQUESTED
+        ) return false
+        if (compareAndSetStatus(operationId, OperationStatus.SOURCE_DELETE_REQUESTED, OperationStatus.SOURCE_REMOVED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.SOURCE_DELETE_REQUESTED, OperationItemStatus.SOURCE_REMOVED, now) == 1) {
+            "Source removal could not be journaled for the operation item"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun completeLockAfterSourceRemoval(operationId: String, itemId: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.LOCK ||
+            operation.status != OperationStatus.SOURCE_REMOVED ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.SOURCE_REMOVED
+        ) return false
+        if (compareAndSetStatus(operationId, OperationStatus.SOURCE_REMOVED, OperationStatus.COMPLETED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.SOURCE_REMOVED, OperationItemStatus.COMPLETED, now) == 1) {
+            "Completed lock item could not be journaled"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun failSourceDeletion(operationId: String, itemId: String, errorCode: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.LOCK ||
+            operation.status != OperationStatus.SOURCE_DELETE_REQUESTED ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.SOURCE_DELETE_REQUESTED
+        ) return false
+        if (compareAndSetStatus(operationId, OperationStatus.SOURCE_DELETE_REQUESTED, OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE, now, errorCode) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.SOURCE_DELETE_REQUESTED, OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE, now, errorCode) == 1) {
+            "Source deletion failure could not be journaled for the operation item"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun requestEncryptedSourceDeletion(operationId: String, itemId: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.UNLOCK ||
+            item.operationId != operationId
+        ) return false
+        val expectedOperation = when (operation.status) {
+            OperationStatus.RESTORED_OUTPUT_VERIFIED -> OperationStatus.RESTORED_OUTPUT_VERIFIED
+            OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
+            else -> return false
+        }
+        val expectedItem = when (item.status) {
+            OperationItemStatus.OUTPUT_VERIFIED -> OperationItemStatus.OUTPUT_VERIFIED
+            OperationItemStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> OperationItemStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
+            else -> return false
+        }
+        if (compareAndSetStatus(operationId, expectedOperation, OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, expectedItem, OperationItemStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED, now) == 1) {
+            "Encrypted source deletion intent could not be persisted for the operation item"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun markEncryptedSourceRemoved(operationId: String, itemId: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.UNLOCK ||
+            operation.status != OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED
+        ) return false
+        if (compareAndSetStatus(operationId, OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED, OperationStatus.ENCRYPTED_SOURCE_REMOVED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED, OperationItemStatus.ENCRYPTED_SOURCE_REMOVED, now) == 1) {
+            "Encrypted source removal could not be journaled for the operation item"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun completeUnlockAfterSourceRemoval(operationId: String, itemId: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.UNLOCK ||
+            operation.status != OperationStatus.ENCRYPTED_SOURCE_REMOVED ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.ENCRYPTED_SOURCE_REMOVED
+        ) return false
+        if (compareAndSetStatus(operationId, OperationStatus.ENCRYPTED_SOURCE_REMOVED, OperationStatus.COMPLETED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.ENCRYPTED_SOURCE_REMOVED, OperationItemStatus.COMPLETED, now) == 1) {
+            "Completed unlock item could not be journaled"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun failEncryptedSourceDeletion(operationId: String, itemId: String, errorCode: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.UNLOCK ||
+            operation.status != OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED
+        ) return false
+        if (compareAndSetStatus(operationId, OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED, OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE, now, errorCode) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED, OperationItemStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE, now, errorCode) == 1) {
+            "Encrypted source deletion failure could not be journaled for the operation item"
+        }
+        return true
+    }
+
     /**
      * Finalizes recovery only after the storage layer has confirmed that the exact
      * journaled output was safely removed (or already absent). Clearing outputUri and
