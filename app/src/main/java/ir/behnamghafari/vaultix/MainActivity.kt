@@ -1290,7 +1290,10 @@ private fun OperationDetailsDialog(entry: VaultOperationWithItems, onDismiss: ()
         onDismissRequest = onDismiss,
         title = { Text(if (operation.type == OperationType.LOCK) "Encryption details" else "Decryption details", color = VaultSilver) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 DetailLine("Status", operationStatusLabel(operation.status))
                 DetailLine("Created", created)
                 DetailLine("Last updated", updated)
