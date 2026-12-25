@@ -23,6 +23,13 @@ class PendingMediaStoreOrphanRecoveryTest {
             return true
         }
         override fun isPendingOwnedBy(uri: String, packageName: String) = ownedPending
+
+        override fun inspectPendingOutputByMarker(
+            displayName: String,
+            relativePath: String,
+            packageName: String
+        ) = if (ownedPending) MarkerOutputInspection.OWNED_PENDING
+            else MarkerOutputInspection.UNSAFE_OR_UNKNOWN
         override fun findPendingOwnedByMarker(
             displayName: String,
             relativePath: String,

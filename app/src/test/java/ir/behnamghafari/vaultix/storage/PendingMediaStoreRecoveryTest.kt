@@ -24,8 +24,12 @@ class PendingMediaStoreRecoveryTest {
             deletedUri = uri
             return deleteResult
         }
-        override fun inspectPendingOutput(uri: String, packageName: String) =
-            if (ownedPending) PendingOutputInspection.OWNED_PENDING else PendingOutputInspection.UNKNOWN
+        override fun inspectPendingOutput(uri: String, packageName: String): PendingOutputInspection {
+            inspectedUri = uri
+            inspectedPackage = packageName
+            return if (ownedPending) PendingOutputInspection.OWNED_PENDING
+            else PendingOutputInspection.UNKNOWN
+        }
         override fun inspectPendingOutputByMarker(displayName: String, relativePath: String, packageName: String) = markerInspection
         override fun findPendingOwnedByMarker(displayName: String, relativePath: String, packageName: String) = markerUri
         override fun isPendingOwnedBy(uri: String, packageName: String): Boolean {
