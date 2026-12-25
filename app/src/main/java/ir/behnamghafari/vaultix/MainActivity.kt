@@ -166,6 +166,7 @@ private fun VaultixHome() {
     var completedResult by remember { mutableStateOf<EncryptedOperationResult?>(null) }
     var decryptedResult by remember { mutableStateOf<DecryptedOperationResult?>(null) }
     var recoveryNotice by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var sourceDeletionRecoveryPending by remember { mutableStateOf(false) }
     var selectedHistoryEntry by remember { mutableStateOf<VaultOperationWithItems?>(null) }
     var operationDetailsLoadingId by remember { mutableStateOf<String?>(null) }
     var operationDetailsLoadError by remember { mutableStateOf<String?>(null) }
@@ -173,6 +174,7 @@ private fun VaultixHome() {
     var historyFilter by remember { mutableStateOf("ALL") }
     var resumeBatchId by remember { mutableStateOf<String?>(null) }
     var permissionItemId by remember { mutableStateOf<String?>(null) }
+    val homeScrollState = rememberScrollState()
 
     val recentOperations by remember(coordinator) {
         VaultixDatabase.getInstance(context).vaultOperationDao().observeRecentOperations()
@@ -210,6 +212,7 @@ private fun VaultixHome() {
             val lockOutcomes = coordinator.recoverInterruptedLocks()
             // These operations require the user's password; startup only surfaces them.
             val sourceDeletionNeedsPassword = coordinator.getInterruptedSourceDeletionOperations()
+            sourceDeletionRecoveryPending = sourceDeletionNeedsPassword.isNotEmpty()
             val queueRecovery = reconcileDurableBatchQueues(context, batchQueueDao, operationDao)
             val recoveredUnlocks = unlockOutcomes.count {
                 it.second == InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE
@@ -660,7 +663,7 @@ private fun VaultixHome() {
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(homeScrollState)
                 .padding(horizontal = 22.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
@@ -791,6 +794,17 @@ private fun VaultixHome() {
                     message = message,
                     success = safe
                 )
+            }
+            if (sourceDeletionRecoveryPending) {
+                OutlinedButton(
+                    onClick = {
+                        historyFilter = "ATTENTION"
+                        scope.launch { homeScrollState.animateScrollTo(homeScrollState.maxValue) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("OPEN RECOVERY HISTORY")
+                }
             }
 
             if (openBatches.isNotEmpty()) {
@@ -1066,6 +1080,8 @@ private fun VaultixHome() {
                     coordinator.recoverInterruptedSourceDeletion(operationId, passwordBytes).also {
                         selectedHistoryEntry = operationDao.getOperationWithItems(operationId)
                             ?: selectedHistoryEntry
+                        sourceDeletionRecoveryPending =
+                            coordinator.getInterruptedSourceDeletionOperations().isNotEmpty()
                     }
                 } finally {
                     passwordBytes.fill(0)
