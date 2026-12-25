@@ -1,6 +1,7 @@
 package ir.behnamghafari.vaultix
 
 import android.content.Intent
+import android.content.Context
 import android.provider.OpenableColumns
 import android.net.Uri
 import android.os.Build
@@ -56,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.behnamghafari.vaultix.crypto.Vlt1PasswordPolicy
 import ir.behnamghafari.vaultix.data.VaultixDatabase
+import ir.behnamghafari.vaultix.data.BatchQueueDao
+import ir.behnamghafari.vaultix.data.VaultOperationDao
 import ir.behnamghafari.vaultix.data.BatchQueueEntity
 import ir.behnamghafari.vaultix.data.BatchQueueItemEntity
 import ir.behnamghafari.vaultix.data.BatchQueueItemStatus
@@ -68,11 +71,14 @@ import ir.behnamghafari.vaultix.operations.VaultOperationCoordinator
 import ir.behnamghafari.vaultix.operations.InterruptedUnlockRecoveryResult
 import ir.behnamghafari.vaultix.operations.InterruptedLockRecoveryResult
 import ir.behnamghafari.vaultix.operations.OperationStatus
+import ir.behnamghafari.vaultix.operations.OperationItemStatus
+import ir.behnamghafari.vaultix.operations.BatchQueueRecoveryPolicy
 import ir.behnamghafari.vaultix.operations.OperationType
 import ir.behnamghafari.vaultix.storage.PersistedUriGrantPolicy
 import ir.behnamghafari.vaultix.storage.PrivateTempRecovery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import java.util.UUID
 
 private val VaultNavy = Color(0xFF071426)
@@ -163,6 +169,7 @@ private fun VaultixHome() {
             val tempCleanup = PrivateTempRecovery(context.filesDir).cleanupStaleFiles()
             val unlockOutcomes = coordinator.recoverInterruptedUnlocks()
             val lockOutcomes = coordinator.recoverInterruptedLocks()
+            val queueRecovery = reconcileDurableBatchQueues(context, batchQueueDao, operationDao)
             val recoveredUnlocks = unlockOutcomes.count {
                 it.second == InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE
             }
@@ -178,6 +185,9 @@ private fun VaultixHome() {
                 }
                 if (tempCleanup.hasFailures) {
                     add("Some private temporary files could not be inspected or removed.")
+                }
+                if (queueRecovery.reviewItems > 0 || queueRecovery.permissionItems > 0) {
+                    add("${queueRecovery.reviewItems} queued file(s) need review and ${queueRecovery.permissionItems} need renewed access.")
                 }
                 if (attention > 0) {
                     add("An interrupted operation needs review. No visible or unverified file was deleted.")
@@ -1124,4 +1134,137 @@ private fun formatFileSize(bytes: Long): String {
         unit++
     }
     return String.format(java.util.Locale.getDefault(), "%.2f %s", value, units[unit])
+}
+
+private data class BatchQueueRecoverySummary(
+    val reviewItems: Int,
+    val permissionItems: Int
+)
+
+/**
+ * Reconciles durable batches once during startup. This routine never reads,
+ * stores, or derives passwords or key material.
+ */
+private suspend fun reconcileDurableBatchQueues(
+    context: Context,
+    batchQueueDao: BatchQueueDao,
+    operationDao: VaultOperationDao
+): BatchQueueRecoverySummary {
+    var reviewItems = 0
+    var permissionItems = 0
+    val batches = batchQueueDao.observeOpenBatches().first()
+
+    fun hasPersistedReadGrant(uri: Uri): Boolean {
+        val grants = runCatching {
+            context.contentResolver.persistedUriPermissions.asSequence()
+                .filter { it.isReadPermission }
+                .map { it.uri.toString() }
+                .toSet()
+        }.getOrDefault(emptySet())
+        return PersistedUriGrantPolicy.isReadGrantPersisted(uri.toString(), grants)
+    }
+
+    for (entry in batches) {
+        val batch = entry.batch
+        var batchStatus = batch.status
+        if (batchStatus == BatchQueueStatus.RUNNING) {
+            if (batchQueueDao.pauseRunningBatchAfterProcessDeath(batch.id, System.currentTimeMillis())) {
+                batchStatus = BatchQueueStatus.PAUSED_NEEDS_PASSWORD
+            } else {
+                batchStatus = batchQueueDao.getBatch(batch.id)?.status ?: batchStatus
+            }
+        } else if (batchStatus == BatchQueueStatus.READY) {
+            if (batchQueueDao.compareAndSetBatchStatus(
+                    batch.id, BatchQueueStatus.READY,
+                    BatchQueueStatus.PAUSED_NEEDS_PASSWORD, System.currentTimeMillis()
+                ) == 1
+            ) batchStatus = BatchQueueStatus.PAUSED_NEEDS_PASSWORD
+        }
+
+        for (queueItem in entry.items) {
+            val current = batchQueueDao.getItem(queueItem.id) ?: continue
+            val uri = runCatching { Uri.parse(current.sourceUri) }.getOrNull()
+            val permissionAvailable = uri != null && hasPersistedReadGrant(uri)
+
+            when (current.status) {
+                BatchQueueItemStatus.COMPLETED,
+                BatchQueueItemStatus.FAILED,
+                BatchQueueItemStatus.NEEDS_REVIEW -> Unit
+
+                BatchQueueItemStatus.QUEUED -> {
+                    if (!permissionAvailable) {
+                        batchQueueDao.compareAndSetItemStatus(
+                            current.id, BatchQueueItemStatus.QUEUED,
+                            BatchQueueItemStatus.NEEDS_PERMISSION, System.currentTimeMillis(),
+                            "PERSISTED_READ_PERMISSION_MISSING"
+                        )
+                    }
+                }
+
+                BatchQueueItemStatus.NEEDS_PERMISSION -> {
+                    if (permissionAvailable) {
+                        batchQueueDao.compareAndSetItemStatus(
+                            current.id, BatchQueueItemStatus.NEEDS_PERMISSION,
+                            BatchQueueItemStatus.QUEUED, System.currentTimeMillis(),
+                            errorCode = null
+                        )
+                    }
+                }
+
+                BatchQueueItemStatus.PROCESSING -> {
+                    val operation = current.operationId?.let { operationDao.getOperation(it) }
+                    val operationItem = current.operationItemId?.let { operationDao.getItem(it) }
+                    val expectedType = when (batch.type) {
+                        BatchQueueType.LOCK -> OperationType.LOCK
+                        BatchQueueType.UNLOCK -> OperationType.UNLOCK
+                    }
+                    val target = BatchQueueRecoveryPolicy.decideInterruptedItem(
+                        persistedReadPermission = permissionAvailable,
+                        expectedOperationId = current.operationId,
+                        expectedOperationItemId = current.operationItemId,
+                        expectedOperationType = expectedType,
+                        expectedSourceUri = current.sourceUri,
+                        operation = operation,
+                        operationItem = operationItem
+                    )
+                    val error = when (target) {
+                        BatchQueueItemStatus.QUEUED -> "INTERRUPTED_BEFORE_OPERATION_START"
+                        BatchQueueItemStatus.NEEDS_PERMISSION -> "PERSISTED_READ_PERMISSION_MISSING"
+                        BatchQueueItemStatus.COMPLETED -> null
+                        else -> "INTERRUPTED_OPERATION_REQUIRES_REVIEW"
+                    }
+                    batchQueueDao.compareAndSetItemStatus(
+                        current.id, BatchQueueItemStatus.PROCESSING,
+                        target, System.currentTimeMillis(), error
+                    )
+                }
+            }
+        }
+
+        val reconciledItems = batchQueueDao.getItems(batch.id)
+        reviewItems += reconciledItems.count { it.status == BatchQueueItemStatus.NEEDS_REVIEW }
+        permissionItems += reconciledItems.count { it.status == BatchQueueItemStatus.NEEDS_PERMISSION }
+        val finalStatus = when {
+            reconciledItems.any {
+                it.status == BatchQueueItemStatus.QUEUED ||
+                    it.status == BatchQueueItemStatus.PROCESSING
+            } -> BatchQueueStatus.PAUSED_NEEDS_PASSWORD
+            reconciledItems.any {
+                it.status == BatchQueueItemStatus.NEEDS_PERMISSION ||
+                    it.status == BatchQueueItemStatus.NEEDS_REVIEW ||
+                    it.status == BatchQueueItemStatus.FAILED
+            } -> BatchQueueStatus.NEEDS_ATTENTION
+            reconciledItems.isNotEmpty() && reconciledItems.all {
+                it.status == BatchQueueItemStatus.COMPLETED
+            } -> BatchQueueStatus.COMPLETED
+            else -> BatchQueueStatus.NEEDS_ATTENTION
+        }
+        if (batchStatus != finalStatus) {
+            batchQueueDao.compareAndSetBatchStatus(
+                batch.id, batchStatus, finalStatus, System.currentTimeMillis()
+            )
+        }
+    }
+
+    return BatchQueueRecoverySummary(reviewItems, permissionItems)
 }
