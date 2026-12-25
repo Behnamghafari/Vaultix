@@ -27,27 +27,61 @@ object Vlt1FormatInspector {
 
     fun inspect(input: InputStream): Vlt1ContainerSummary? {
         val headerBytes = ByteArray(Vlt1Header.FIXED_SIZE)
-        var offset = 0
-        while (offset < magic.size) {
-            val count = input.read(headerBytes, offset, magic.size - offset)
-            if (count < 0) return null
-            if (count == 0) continue
-            offset += count
-        }
-        if (!headerBytes.copyOfRange(0, magic.size).contentEquals(magic)) return null
+        try {
+            val magicRead = readHeaderBytes(input, headerBytes, 0, magic.size)
+            if (!magicRead) return null
+            if (!matchesMagic(headerBytes)) return null
 
-        while (offset < headerBytes.size) {
-            val count = input.read(headerBytes, offset, headerBytes.size - offset)
-            if (count < 0) throw EOFException("Truncated VLT1 fixed header")
-            if (count == 0) continue
-            offset += count
+            if (!readHeaderBytes(input, headerBytes, magic.size, headerBytes.size - magic.size)) {
+                throw EOFException("Truncated VLT1 fixed header")
+            }
+
+            val header = Vlt1Header.decode(headerBytes)
+            return Vlt1ContainerSummary(
+                memoryKiB = header.memoryKiB,
+                iterations = header.iterations,
+                parallelism = header.parallelism,
+                chunkSize = header.chunkSize
+            )
+        } finally {
+            // Header fields include public salts/identifiers; clear the temporary
+            // parsing buffer consistently and avoid retaining an extra magic copy.
+            headerBytes.fill(0)
         }
-        val header = Vlt1Header.decode(headerBytes)
-        return Vlt1ContainerSummary(
-            memoryKiB = header.memoryKiB,
-            iterations = header.iterations,
-            parallelism = header.parallelism,
-            chunkSize = header.chunkSize
-        )
+    }
+
+    /**
+     * Reads exactly [length] bytes, treating a zero-length bulk read as an
+     * unusual provider response and falling back to one byte to guarantee
+     * progress instead of spinning indefinitely.
+     */
+    private fun readHeaderBytes(
+        input: InputStream,
+        target: ByteArray,
+        offset: Int,
+        length: Int
+    ): Boolean {
+        var position = offset
+        val end = offset + length
+        while (position < end) {
+            val count = input.read(target, position, end - position)
+            when {
+                count < 0 -> return false
+                count == 0 -> {
+                    val single = input.read()
+                    if (single < 0) return false
+                    target[position++] = single.toByte()
+                }
+                else -> position += count
+            }
+        }
+        return true
+    }
+
+    private fun matchesMagic(header: ByteArray): Boolean {
+        for (index in magic.indices) {
+            if (header[index] != magic[index]) return false
+        }
+        return true
     }
 }

@@ -6,6 +6,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.EOFException
+import java.io.FilterInputStream
 
 class Vlt1FormatInspectorTest {
     private fun validHeader(): ByteArray = Vlt1Header(
@@ -46,5 +47,32 @@ class Vlt1FormatInspectorTest {
         assertThrows(IllegalArgumentException::class.java) {
             Vlt1FormatInspector.inspect(ByteArrayInputStream(bytes))
         }
+    }
+
+    @Test
+    fun makesProgressWhenProviderReturnsZeroForBulkReads() {
+        val expected = validHeader()
+        val input = object : FilterInputStream(ByteArrayInputStream(expected)) {
+            private var zeroNextBulkRead = true
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (zeroNextBulkRead) {
+                    zeroNextBulkRead = false
+                    return 0
+                }
+                zeroNextBulkRead = true
+                return super.read(buffer, offset, length)
+            }
+        }
+
+        val summary = Vlt1FormatInspector.inspect(input)
+
+        assertEquals(Vlt1Header.DEFAULT_MEMORY_KIB, summary?.memoryKiB)
+        assertEquals(Vlt1Header.DEFAULT_CHUNK_SIZE, summary?.chunkSize)
+    }
+
+    @Test
+    fun returnsNullWhenEofOccursBeforeMagicIsComplete() {
+        assertNull(Vlt1FormatInspector.inspect(ByteArrayInputStream(byteArrayOf(0x56, 0x4C))))
     }
 }
