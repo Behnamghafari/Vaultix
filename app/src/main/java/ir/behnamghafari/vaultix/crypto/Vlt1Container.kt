@@ -280,8 +280,15 @@ class Vlt1Container(
             try {
                 require(verified.metadata == metadata) { "Read-back metadata mismatch" }
                 require(verified.file.length() == totalBytes) { "Read-back size mismatch" }
-                require(MessageDigest.isEqual(digest.digest(), sha256(verified.file))) {
-                    "Read-back content mismatch"
+                val sourceDigest = digest.digest()
+                val verifiedDigest = Vlt1Sha256.compute(verified.file).digest
+                try {
+                    require(MessageDigest.isEqual(sourceDigest, verifiedDigest)) {
+                        "Read-back content mismatch"
+                    }
+                } finally {
+                    sourceDigest.fill(0)
+                    verifiedDigest.fill(0)
                 }
             } finally {
                 verified.close()
@@ -472,8 +479,13 @@ class Vlt1Container(
         while (count < buffer.size) {
             val read = input.read(buffer, count, buffer.size - count)
             if (read < 0) break
-            if (read == 0) continue
-            count += read
+            if (read == 0) {
+                val single = input.read()
+                if (single < 0) break
+                buffer[count++] = single.toByte()
+            } else {
+                count += read
+            }
         }
         return count
     }
@@ -498,23 +510,6 @@ class Vlt1Container(
 
     private fun writeInt(out: OutputStream, value: Int) {
         out.write(ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(value).array())
-    }
-
-    private fun sha256(file: File): ByteArray {
-        val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { input ->
-            val buffer = ByteArray(64 * 1024)
-            try {
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (count > 0) digest.update(buffer, 0, count)
-                }
-            } finally {
-                buffer.fill(0)
-            }
-        }
-        return digest.digest()
     }
 
     companion object {

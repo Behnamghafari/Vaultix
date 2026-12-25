@@ -48,3 +48,13 @@ These tests are release blockers for the cryptographic core. Unit tests must run
 
 ## Release gate
 No destructive file operation may be enabled until all cryptographic tests and storage transaction tests pass on real Android devices.
+
+
+## Streaming digest and zero-progress providers
+
+All SHA-256 file verification uses the shared VLT1 streaming digest helper. It handles
+providers that return zero from a non-empty bulk read by falling back to a single-byte
+read, counts the exact bytes hashed, propagates I/O failures instead of accepting a
+partial digest, and wipes its reusable buffer on every exit path. Callers must wipe the
+returned digest bytes after comparison. Tests cover zero-progress reads, empty inputs,
+exact byte counts, invalid buffer sizes, and provider I/O failures.

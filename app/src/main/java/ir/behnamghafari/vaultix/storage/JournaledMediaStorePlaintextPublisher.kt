@@ -2,7 +2,7 @@ package ir.behnamghafari.vaultix.storage
 
 import java.io.File
 import java.io.InputStream
-import java.security.MessageDigest
+import ir.behnamghafari.vaultix.crypto.Vlt1Sha256
 
 /**
  * Publishes authenticated plaintext through an app-owned pending MediaStore row.
@@ -43,8 +43,9 @@ class JournaledMediaStorePlaintextPublisher(
         var uri: String? = null
         var published = false
         try {
-            val expectedSize = plaintextSource.length()
-            expectedDigest = sha256(plaintextSource)
+            val expected = Vlt1Sha256.compute(plaintextSource)
+            expectedDigest = expected.digest
+            val expectedSize = expected.sizeBytes
             uri = gateway.createPending(marker, mimeType, relativePath)
                 ?: throw IllegalStateException("MediaStore did not create a pending restored output")
 
@@ -59,29 +60,16 @@ class JournaledMediaStorePlaintextPublisher(
 
             val storedInput = openInput(uri)
                 ?: throw IllegalStateException("Stored restored output cannot be reopened")
-            val digest = MessageDigest.getInstance("SHA-256")
-            var storedSize = 0L
-            storedInput.use { input ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                try {
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (count == 0) continue
-                        digest.update(buffer, 0, count)
-                        storedSize = Math.addExact(storedSize, count.toLong())
-                    }
-                } finally {
-                    buffer.fill(0)
-                }
-            }
-            val actualDigest = digest.digest()
+            val actual = storedInput.use { input -> Vlt1Sha256.compute(input) }
             try {
-                check(storedSize == expectedSize && MessageDigest.isEqual(expectedDigest, actualDigest)) {
+                check(
+                    actual.sizeBytes == expectedSize &&
+                        java.security.MessageDigest.isEqual(expectedDigest, actual.digest)
+                ) {
                     "Stored restored output did not match the verified plaintext"
                 }
             } finally {
-                actualDigest.fill(0)
+                actual.digest.fill(0)
             }
 
             check(gateway.renamePendingOutput(uri, displayName, relativePath)) {
@@ -98,21 +86,4 @@ class JournaledMediaStorePlaintextPublisher(
         }
     }
 
-    private fun sha256(file: File): ByteArray {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            try {
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (count == 0) continue
-                    digest.update(buffer, 0, count)
-                }
-            } finally {
-                buffer.fill(0)
-            }
-        }
-        return digest.digest()
-    }
 }

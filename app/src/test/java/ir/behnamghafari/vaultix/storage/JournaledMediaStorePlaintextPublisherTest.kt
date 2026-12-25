@@ -118,6 +118,31 @@ class JournaledMediaStorePlaintextPublisherTest {
     }
 
     @Test
+    fun zeroProgressReadBackStillVerifiesAndPublishes() = runBlocking {
+        val gateway = FakeGateway()
+        val source = sourceFile()
+        val result = publisher(gateway) {
+            object : ByteArrayInputStream(gateway.bytes.toByteArray()) {
+                private var returnZero = true
+                override fun read(target: ByteArray, offset: Int, length: Int): Int {
+                    if (returnZero) { returnZero = false; return 0 }
+                    return super.read(target, offset, length)
+                }
+            }
+        }.publish(
+            plaintextSource = source,
+            operationItemId = "restore-item-zero-read",
+            displayName = "restored-zero.txt",
+            mimeType = "text/plain",
+            relativePath = "Documents/Vaultix/",
+            persistPendingUri = { true }
+        )
+        assertEquals(FakeGateway.URI, result)
+        assertTrue(gateway.published)
+        assertFalse(gateway.deleted)
+    }
+
+    @Test
     fun failedPublishDeletesOutputInsteadOfReportingSuccess() = runBlocking {
         val gateway = FakeGateway().apply { publishResult = false }
         assertThrows(IllegalStateException::class.java) {
