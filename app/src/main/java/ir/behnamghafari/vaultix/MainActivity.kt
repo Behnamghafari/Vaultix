@@ -63,6 +63,7 @@ import ir.behnamghafari.vaultix.operations.InterruptedUnlockRecoveryResult
 import ir.behnamghafari.vaultix.operations.InterruptedLockRecoveryResult
 import ir.behnamghafari.vaultix.operations.OperationStatus
 import ir.behnamghafari.vaultix.operations.OperationType
+import ir.behnamghafari.vaultix.storage.PersistedUriGrantPolicy
 import ir.behnamghafari.vaultix.storage.PrivateTempRecovery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
