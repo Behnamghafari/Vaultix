@@ -119,10 +119,32 @@ private fun VaultixHome() {
     var decryptedResult by remember { mutableStateOf<DecryptedOperationResult?>(null) }
     var recoveryNotice by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var selectedHistoryEntry by remember { mutableStateOf<VaultOperationWithItems?>(null) }
+    var historyQuery by remember { mutableStateOf("") }
+    var historyFilter by remember { mutableStateOf("ALL") }
 
     val recentOperations by remember(coordinator) {
         VaultixDatabase.getInstance(context).vaultOperationDao().observeRecentOperations()
     }.collectAsState(initial = emptyList())
+
+    val filteredOperations = remember(recentOperations, historyQuery, historyFilter) {
+        val query = historyQuery.trim().lowercase(java.util.Locale.ROOT)
+        recentOperations.filter { entry ->
+            val operation = entry.operation
+            val matchesFilter = when (historyFilter) {
+                "ENCRYPT" -> operation.type == OperationType.LOCK
+                "DECRYPT" -> operation.type == OperationType.UNLOCK
+                "ATTENTION" -> operation.status != OperationStatus.COMPLETED
+                else -> true
+            }
+            val searchable = buildString {
+                append(operation.id).append(' ')
+                append(operation.errorCode.orEmpty()).append(' ')
+                append(operation.status.name).append(' ')
+                entry.items.forEach { append(it.originalDisplayName).append(' ') }
+            }.lowercase(java.util.Locale.ROOT)
+            matchesFilter && (query.isEmpty() || searchable.contains(query))
+        }
+    }
 
     LaunchedEffect(coordinator) {
         runCatching {
@@ -453,7 +475,15 @@ private fun VaultixHome() {
                 }
             }
 
-            OperationHistorySection(operations = recentOperations, onSelectOperation = { selectedHistoryEntry = it })
+            OperationHistorySection(
+                operations = filteredOperations,
+                totalOperations = recentOperations.size,
+                historyQuery = historyQuery,
+                onHistoryQueryChange = { historyQuery = it },
+                historyFilter = historyFilter,
+                onHistoryFilterChange = { historyFilter = it },
+                onSelectOperation = { selectedHistoryEntry = it }
+            )
 
             Text(
                 "SECURITY FIRST  •  BUILT FOR ANDROID",
@@ -687,7 +717,17 @@ private fun ActionCard(
 }
 
 @Composable
-private fun OperationHistorySection(operations: List<VaultOperationWithItems>, onSelectOperation: (VaultOperationWithItems) -> Unit) {
+private fun OperationHistorySection(
+    operations: List<VaultOperationWithItems>,
+    totalOperations: Int,
+    historyQuery: String,
+    onHistoryQueryChange: (String) -> Unit,
+    historyFilter: String,
+    onHistoryFilterChange: (String) -> Unit,
+    onSelectOperation: (VaultOperationWithItems) -> Unit
+) {
+    val completedCount = operations.count { it.operation.status == OperationStatus.COMPLETED }
+    val attentionCount = operations.count { it.operation.status != OperationStatus.COMPLETED }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = VaultPanel.copy(alpha = 0.72f),
@@ -703,11 +743,44 @@ private fun OperationHistorySection(operations: List<VaultOperationWithItems>, o
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("RECENT ACTIVITY", color = VaultSilver, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("${operations.size}/20", color = VaultMuted, fontSize = 10.sp)
+                Text("$totalOperations/20", color = VaultMuted, fontSize = 10.sp)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Completed: $completedCount", color = VaultBlue, fontSize = 10.sp)
+                Text("Needs attention: $attentionCount", color = if (attentionCount > 0) Color(0xFFFFB4AB) else VaultMuted, fontSize = 10.sp)
+            }
+            OutlinedTextField(
+                value = historyQuery,
+                onValueChange = onHistoryQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Search files, operation ID or error") }
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf("ALL" to "All", "ENCRYPT" to "Encrypt", "DECRYPT" to "Decrypt", "ATTENTION" to "Attention")
+                    .forEach { (key, label) ->
+                        TextButton(onClick = { onHistoryFilterChange(key) }) {
+                            Text(
+                                label,
+                                color = if (historyFilter == key) VaultBlue else VaultMuted,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
             }
             if (operations.isEmpty()) {
                 Text(
-                    "Your file operations will appear here.",
+                    if (historyQuery.isNotBlank() || historyFilter != "ALL") {
+                        "No operations match this search or filter."
+                    } else {
+                        "Your file operations will appear here."
+                    },
                     color = VaultMuted,
                     fontSize = 12.sp
                 )
@@ -736,8 +809,7 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
     }
     val action = if (operation.type == OperationType.LOCK) "ENCRYPTED" else "DECRYPTED"
     val date = remember(operation.createdAtEpochMs) {
-        java.text.SimpleDateFormat("yyyy-MM-dd  HH:mm", java.util.Locale.getDefault())
-            .format(java.util.Date(operation.createdAtEpochMs))
+        formatJalaliDate(operation.createdAtEpochMs, "yyyy/MM/dd  HH:mm")
     }
 
     Column(
@@ -774,12 +846,13 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
 private fun OperationDetailsDialog(entry: VaultOperationWithItems, onDismiss: () -> Unit) {
     val operation = entry.operation
     val created = remember(operation.createdAtEpochMs) {
-        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
-            .format(java.util.Date(operation.createdAtEpochMs))
+        formatJalaliDate(operation.createdAtEpochMs, "yyyy/MM/dd HH:mm:ss")
     }
     val updated = remember(operation.updatedAtEpochMs) {
-        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
-            .format(java.util.Date(operation.updatedAtEpochMs))
+        formatJalaliDate(operation.updatedAtEpochMs, "yyyy/MM/dd HH:mm:ss")
+    }
+    val duration = remember(operation.createdAtEpochMs, operation.updatedAtEpochMs) {
+        formatOperationDuration(operation.createdAtEpochMs, operation.updatedAtEpochMs)
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -789,6 +862,7 @@ private fun OperationDetailsDialog(entry: VaultOperationWithItems, onDismiss: ()
                 DetailLine("Status", operationStatusLabel(operation.status))
                 DetailLine("Created", created)
                 DetailLine("Last updated", updated)
+                DetailLine("Elapsed time", duration)
                 DetailLine("Operation ID", operation.id)
                 operation.errorCode?.let { code ->
                     DetailLine("Error code", code)
@@ -820,6 +894,22 @@ private fun DetailLine(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, color = VaultMuted, fontSize = 10.sp)
         Text(value, color = VaultSilver, fontSize = 12.sp, lineHeight = 16.sp)
+    }
+}
+
+private fun formatJalaliDate(timestamp: Long, pattern: String): String {
+    val locale = java.util.Locale("fa", "IR")
+    val formatter = android.icu.text.SimpleDateFormat(pattern, locale)
+    formatter.calendar = android.icu.util.PersianCalendar()
+    return formatter.format(java.util.Date(timestamp))
+}
+
+private fun formatOperationDuration(startedAt: Long, finishedAt: Long): String {
+    val totalSeconds = ((finishedAt - startedAt).coerceAtLeast(0L)) / 1_000L
+    return when {
+        totalSeconds < 60L -> "$totalSeconds sec"
+        totalSeconds < 3_600L -> "${totalSeconds / 60L} min ${totalSeconds % 60L} sec"
+        else -> "${totalSeconds / 3_600L} hr ${(totalSeconds % 3_600L) / 60L} min"
     }
 }
 
