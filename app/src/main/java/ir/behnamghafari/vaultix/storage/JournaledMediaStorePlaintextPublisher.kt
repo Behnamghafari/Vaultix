@@ -53,7 +53,7 @@ class JournaledMediaStorePlaintextPublisher(
             }
 
             gateway.openOutput(uri)?.use { output ->
-                plaintextSource.inputStream().use { input -> input.copyTo(output) }
+                plaintextSource.inputStream().use { input -> SecureStreamCopy.copy(input, output) }
                 output.flush()
             } ?: throw IllegalStateException("MediaStore output stream is unavailable")
 
