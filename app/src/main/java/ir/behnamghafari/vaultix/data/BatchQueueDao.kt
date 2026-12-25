@@ -101,6 +101,7 @@ abstract class BatchQueueDao {
         UPDATE batch_queue_items
         SET status = 'QUEUED',
             persistedReadPermission = 1,
+            persistedWritePermission = :persistedWritePermission,
             updatedAtEpochMs = :now,
             errorCode = NULL
         WHERE id = :itemId
@@ -110,6 +111,7 @@ abstract class BatchQueueDao {
     abstract suspend fun markExactSourceReadGrantRestored(
         itemId: String,
         expectedSourceUri: String,
+        persistedWritePermission: Boolean,
         now: Long
     ): Int
 
@@ -121,6 +123,7 @@ abstract class BatchQueueDao {
     open suspend fun restoreReadGrantForExactSource(
         itemId: String,
         selectedSourceUri: String,
+        persistedWritePermission: Boolean,
         now: Long
     ): Boolean {
         val item = getItem(itemId) ?: return false
@@ -131,7 +134,7 @@ abstract class BatchQueueDao {
         // Validate the parent before changing the item, so a failed recovery
         // cannot leave a partially updated queue entry.
         val batch = getBatch(item.batchId) ?: return false
-        if (markExactSourceReadGrantRestored(itemId, selectedSourceUri, now) != 1) {
+        if (markExactSourceReadGrantRestored(itemId, selectedSourceUri, persistedWritePermission, now) != 1) {
             return false
         }
 

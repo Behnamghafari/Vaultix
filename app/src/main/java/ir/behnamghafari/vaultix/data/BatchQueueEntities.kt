@@ -70,6 +70,7 @@ data class BatchQueueItemEntity(
     val sourceUri: String,
     val displayName: String,
     val persistedReadPermission: Boolean,
+    val persistedWritePermission: Boolean = false,
     val status: BatchQueueItemStatus,
     val operationId: String? = null,
     val operationItemId: String? = null,

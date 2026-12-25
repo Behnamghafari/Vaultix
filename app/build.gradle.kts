@@ -62,18 +62,19 @@ tasks.register("verifyRoomSchemaExport") {
     doLast {
         val schemaRoot = file("$projectDir/schemas")
         val schemaFiles = fileTree(schemaRoot).matching { include("**/*.json") }.files
-        val currentSchema = schemaFiles.filter { it.name == "2.json" }
+        val currentSchema = schemaFiles.filter { it.name == "3.json" }
         check(currentSchema.size == 1) {
-            "Expected exactly one exported Room schema version 2 JSON under app/schemas; found: ${schemaFiles.map { it.relativeTo(projectDir) }}"
+            "Expected exactly one exported Room schema version 3 JSON under app/schemas; found: ${schemaFiles.map { it.relativeTo(projectDir) }}"
         }
         val schemaText = currentSchema.single().readText()
         check(
             schemaText.contains("vault_operations") &&
                 schemaText.contains("vault_operation_items") &&
                 schemaText.contains("batch_queues") &&
-                schemaText.contains("batch_queue_items")
+                schemaText.contains("batch_queue_items") &&
+                schemaText.contains("persistedWritePermission")
         ) {
-            "Exported Room schema is missing required operation or batch queue tables"
+            "Exported Room schema is missing required operation/batch tables or persisted write-grant metadata"
         }
     }
 }

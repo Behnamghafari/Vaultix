@@ -44,6 +44,7 @@ class BatchQueueDaoTest {
         assertEquals(batch, restored.batch)
         assertEquals(listOf("first", "second"), restored.items.sortedBy { it.position }.map { it.id })
         assertTrue(restored.items.all { it.status == BatchQueueItemStatus.QUEUED })
+        assertTrue(restored.items.all { it.persistedWritePermission })
     }
 
     @Test
@@ -129,7 +130,7 @@ class BatchQueueDaoTest {
         )
         dao.insertBatchWithItems(batch, listOf(blocked))
 
-        assertTrue(dao.restoreReadGrantForExactSource(blocked.id, blocked.sourceUri, 50L))
+        assertTrue(dao.restoreReadGrantForExactSource(blocked.id, blocked.sourceUri, false, 50L))
 
         val restored = dao.getItem(blocked.id)!!
         assertEquals(BatchQueueItemStatus.QUEUED, restored.status)
@@ -147,7 +148,7 @@ class BatchQueueDaoTest {
         dao.insertBatchWithItems(batch, listOf(blocked))
 
         assertFalse(dao.restoreReadGrantForExactSource(
-            blocked.id, "content://provider/document/a-different-file", 51L
+            blocked.id, "content://provider/document/a-different-file", false, 51L
         ))
 
         val unchanged = dao.getItem(blocked.id)!!
@@ -163,7 +164,7 @@ class BatchQueueDaoTest {
         val queued = item("already-queued", batch.id, 0)
         dao.insertBatchWithItems(batch, listOf(queued))
 
-        assertFalse(dao.restoreReadGrantForExactSource(queued.id, queued.sourceUri, 53L))
+        assertFalse(dao.restoreReadGrantForExactSource(queued.id, queued.sourceUri, true, 53L))
 
         val unchanged = dao.getItem(queued.id)!!
         assertEquals(BatchQueueItemStatus.QUEUED, unchanged.status)
@@ -240,6 +241,7 @@ class BatchQueueDaoTest {
         sourceUri = "content://provider/document/$id",
         displayName = "$id.bin",
         persistedReadPermission = persisted,
+        persistedWritePermission = persisted,
         status = BatchQueueItemStatus.QUEUED,
         createdAtEpochMs = 10L,
         updatedAtEpochMs = 10L

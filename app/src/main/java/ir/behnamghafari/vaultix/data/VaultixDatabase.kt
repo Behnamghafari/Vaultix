@@ -13,7 +13,7 @@ import androidx.room.TypeConverters
         BatchQueueEntity::class,
         BatchQueueItemEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(VaultixConverters::class)
@@ -31,7 +31,7 @@ abstract class VaultixDatabase : RoomDatabase() {
                     VaultixDatabase::class.java,
                     "vaultix_operations.db"
                 )
-                    .addMigrations(VaultixMigrations.MIGRATION_1_2)
+                    .addMigrations(VaultixMigrations.MIGRATION_1_2, VaultixMigrations.MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

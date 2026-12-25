@@ -11,7 +11,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +81,8 @@ import ir.behnamghafari.vaultix.operations.BatchQueueRecoveryPolicy
 import ir.behnamghafari.vaultix.operations.BatchQueueResumePolicy
 import ir.behnamghafari.vaultix.operations.OperationType
 import ir.behnamghafari.vaultix.storage.OutputShareIntentFactory
+import ir.behnamghafari.vaultix.storage.OpenDocumentWithWriteAccess
+import ir.behnamghafari.vaultix.storage.OpenMultipleDocumentsWithWriteAccess
 import ir.behnamghafari.vaultix.storage.PersistedUriGrantPolicy
 import ir.behnamghafari.vaultix.storage.PrivateTempRecovery
 import kotlinx.coroutines.CancellationException
@@ -95,7 +96,7 @@ private val VaultBlue = Color(0xFF19B7FF)
 private val VaultSilver = Color(0xFFD8E2EF)
 private val VaultMuted = Color(0xFF91A4BA)
 
-private data class SelectedDocument(val uri: Uri, val persistedReadPermission: Boolean)
+private data class SelectedDocument(val uri: Uri, val persistedReadPermission: Boolean, val persistedWritePermission: Boolean)
 
 private fun launchOutputShare(
     context: Context,
@@ -242,28 +243,26 @@ private fun VaultixHome() {
 
     fun retainReadPermission(uri: Uri?): SelectedDocument? {
         if (uri == null) return null
+        val resolver = context.contentResolver
         runCatching {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val persistedReadUris = runCatching {
-            context.contentResolver.persistedUriPermissions
-                .asSequence()
-                .filter { it.isReadPermission }
-                .map { it.uri.toString() }
-                .toSet()
-        }.getOrDefault(emptySet())
-        val persisted = PersistedUriGrantPolicy.isReadGrantPersisted(
-            uri.toString(),
-            persistedReadUris
+        // Some providers grant read access but refuse write access; keep these grants separate.
+        runCatching {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        val grants = runCatching { resolver.persistedUriPermissions.toList() }.getOrDefault(emptyList())
+        val readUris = grants.filter { it.isReadPermission }.map { it.uri.toString() }.toSet()
+        val writeUris = grants.filter { it.isWritePermission }.map { it.uri.toString() }.toSet()
+        return SelectedDocument(
+            uri = uri,
+            persistedReadPermission = PersistedUriGrantPolicy.isReadGrantPersisted(uri.toString(), readUris),
+            persistedWritePermission = PersistedUriGrantPolicy.isWriteGrantPersisted(uri.toString(), writeUris)
         )
-        return SelectedDocument(uri, persisted)
     }
 
     val encryptPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
+        contract = OpenMultipleDocumentsWithWriteAccess()
     ) { uris ->
         selectedForEncryption = uris.mapNotNull(::retainReadPermission)
         if (selectedForEncryption.isNotEmpty()) {
@@ -290,7 +289,7 @@ private fun VaultixHome() {
     }
 
     val permissionPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+        contract = OpenDocumentWithWriteAccess()
     ) { uri ->
         val itemId = permissionItemId
         permissionItemId = null
@@ -310,6 +309,7 @@ private fun VaultixHome() {
                             batchQueueDao.restoreReadGrantForExactSource(
                                 itemId = itemId,
                                 selectedSourceUri = uri.toString(),
+                                persistedWritePermission = selected.persistedWritePermission,
                                 now = System.currentTimeMillis()
                             ) -> {
                                 operationError = null
@@ -343,11 +343,20 @@ private fun VaultixHome() {
         return PersistedUriGrantPolicy.isReadGrantPersisted(uri.toString(), grants)
     }
 
+    fun hasPersistedWriteGrant(uri: Uri): Boolean {
+        val grants = runCatching {
+            context.contentResolver.persistedUriPermissions.asSequence()
+                .filter { it.isWritePermission }.map { it.uri.toString() }.toSet()
+        }.getOrDefault(emptySet())
+        return PersistedUriGrantPolicy.isWriteGrantPersisted(uri.toString(), grants)
+    }
+
     suspend fun createBatch(selected: List<SelectedDocument>, type: BatchQueueType): List<BatchQueueItemEntity> {
         val now = System.currentTimeMillis()
         val batchId = UUID.randomUUID().toString()
         val items = selected.mapIndexed { index, document ->
             val persisted = hasPersistedReadGrant(document.uri)
+            val persistedWrite = hasPersistedWriteGrant(document.uri)
             BatchQueueItemEntity(
                 id = UUID.randomUUID().toString(),
                 batchId = batchId,
@@ -355,6 +364,7 @@ private fun VaultixHome() {
                 sourceUri = document.uri.toString(),
                 displayName = sourceDisplayName(document.uri, index),
                 persistedReadPermission = persisted,
+                persistedWritePermission = persistedWrite,
                 status = if (persisted) BatchQueueItemStatus.QUEUED else BatchQueueItemStatus.NEEDS_PERMISSION,
                 operationId = UUID.randomUUID().toString(),
                 operationItemId = UUID.randomUUID().toString(),

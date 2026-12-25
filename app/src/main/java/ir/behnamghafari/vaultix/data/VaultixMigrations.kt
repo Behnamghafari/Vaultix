@@ -60,4 +60,18 @@ object VaultixMigrations {
             """.trimIndent())
         }
     }
+
+    /**
+     * Adds the separately tracked persisted write grant. Existing queued items
+     * remain explicitly read-only until their source is reselected.
+     */
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("""
+                ALTER TABLE batch_queue_items
+                ADD COLUMN persistedWritePermission INTEGER NOT NULL DEFAULT 0
+            """.trimIndent())
+        }
+    }
+
 }
