@@ -4,6 +4,7 @@ import ir.behnamghafari.vaultix.data.VaultOperationEntity
 import ir.behnamghafari.vaultix.data.VaultOperationItemEntity
 import ir.behnamghafari.vaultix.storage.SafSourceDeletionResult
 import ir.behnamghafari.vaultix.storage.StorageOutputVerifier
+import kotlinx.coroutines.CancellationException
 
 interface InterruptedSourceDeletionJournal {
     suspend fun getOperation(operationId: String): VaultOperationEntity?
@@ -82,9 +83,13 @@ class InterruptedSourceDeletionRecovery(
             return InterruptedSourceDeletionOutcome(InterruptedSourceDeletionState.JOURNAL_REJECTED)
         }
 
-        val verified = runCatching {
+        val verified = try {
             outputVerifier.verify(item.outputUri, passwordUtf8)
-        }.getOrDefault(false)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
         if (!verified) {
             return InterruptedSourceDeletionOutcome(InterruptedSourceDeletionState.OUTPUT_NOT_VERIFIED)
         }
@@ -95,6 +100,8 @@ class InterruptedSourceDeletionRecovery(
 
         val deletion = try {
             sourceDeleter.deleteExactDocument(item.sourceUri)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: SecurityException) {
             SafSourceDeletionResult.PERMISSION_REVOKED
         } catch (_: RuntimeException) {

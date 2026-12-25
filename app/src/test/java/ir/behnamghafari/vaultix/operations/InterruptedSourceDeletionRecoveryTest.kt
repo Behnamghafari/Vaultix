@@ -3,6 +3,7 @@ package ir.behnamghafari.vaultix.operations
 import ir.behnamghafari.vaultix.data.VaultOperationEntity
 import ir.behnamghafari.vaultix.data.VaultOperationItemEntity
 import ir.behnamghafari.vaultix.storage.SafSourceDeletionResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -189,4 +190,35 @@ class InterruptedSourceDeletionRecoveryTest {
         )
         assertFalse(verifyCalled)
     }
+    @Test
+    fun cancellationIsPropagatedInsteadOfBeingConvertedToRecoveryFailure() = runBlocking {
+        var verificationCancelled = false
+        val verificationRecovery = InterruptedSourceDeletionRecovery(
+            Journal(),
+            outputVerifier = { _, _ -> throw CancellationException("verification cancelled") },
+            sourceDeleter = { SafSourceDeletionResult.DELETED }
+        )
+        try {
+            verificationRecovery.resume("op-lock", byteArrayOf(1))
+        } catch (_: CancellationException) {
+            verificationCancelled = true
+        }
+        assertTrue(verificationCancelled)
+
+        var deletionCancelled = false
+        val deletionJournal = Journal()
+        val deletionRecovery = InterruptedSourceDeletionRecovery(
+            deletionJournal,
+            outputVerifier = { _, _ -> true },
+            sourceDeleter = { throw CancellationException("provider call cancelled") }
+        )
+        try {
+            deletionRecovery.resume("op-lock", byteArrayOf(1))
+        } catch (_: CancellationException) {
+            deletionCancelled = true
+        }
+        assertTrue(deletionCancelled)
+        assertFalse(deletionJournal.completed)
+    }
+
 }

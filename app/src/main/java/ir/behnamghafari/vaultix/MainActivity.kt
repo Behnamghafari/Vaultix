@@ -1507,8 +1507,8 @@ private fun OperationDetailsDialog(
                                 recoveryMessage = "Authenticating the saved encrypted output…"
                                 val enteredPassword = recoveryPassword
                                 recoveryPassword = ""
-                                recoveryMessage = runCatching {
-                                    when (onRecoverSourceDeletion(operation.id, enteredPassword).state) {
+                                try {
+                                    recoveryMessage = when (onRecoverSourceDeletion(operation.id, enteredPassword).state) {
                                         InterruptedSourceDeletionState.COMPLETED ->
                                             "Verified. The original source was deleted successfully."
                                         InterruptedSourceDeletionState.SOURCE_ALREADY_MISSING ->
@@ -1522,10 +1522,14 @@ private fun OperationDetailsDialog(
                                         InterruptedSourceDeletionState.UNSUPPORTED_OPERATION ->
                                             "Recovery was rejected. The original source was not deleted."
                                     }
-                                }.getOrElse {
-                                    "Recovery failed. The original source was not intentionally deleted."
+                                } catch (cancelled: CancellationException) {
+                                    recoveryMessage = "Recovery was interrupted. Reopen operation details and check its saved status before retrying."
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    recoveryMessage = "Recovery failed. Reopen operation details and check its saved status before retrying."
+                                } finally {
+                                    recoveryInProgress = false
                                 }
-                                recoveryInProgress = false
                             }
                         }
                     ) {

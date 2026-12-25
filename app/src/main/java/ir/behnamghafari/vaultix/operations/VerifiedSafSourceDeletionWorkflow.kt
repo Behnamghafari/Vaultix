@@ -2,6 +2,7 @@ package ir.behnamghafari.vaultix.operations
 
 import ir.behnamghafari.vaultix.data.VaultOperationDao
 import ir.behnamghafari.vaultix.storage.SafSourceDeletionResult
+import kotlinx.coroutines.CancellationException
 
 fun interface SafSourceDocumentDeleter {
     fun deleteExactDocument(uri: String): SafSourceDeletionResult
@@ -53,6 +54,8 @@ class VerifiedSafSourceDeletionWorkflow(
 
         val result = try {
             deleter.deleteExactDocument(expectedSourceUri)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: SecurityException) {
             SafSourceDeletionResult.PERMISSION_REVOKED
         } catch (_: RuntimeException) {
