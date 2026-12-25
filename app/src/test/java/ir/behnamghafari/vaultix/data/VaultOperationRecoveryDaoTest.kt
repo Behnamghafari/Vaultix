@@ -205,6 +205,41 @@ class VaultOperationRecoveryDaoTest {
         assertEquals(2L, dao.getItem(ITEM_ID)!!.updatedAtEpochMs)
     }
 
+
+    @Test
+    fun deletingOperationCascadesToItsJournalItems() = runBlocking {
+        insert(OperationType.LOCK, OperationStatus.PENDING, OperationItemStatus.PENDING)
+
+        database.openHelper.writableDatabase.execSQL(
+            "DELETE FROM vault_operations WHERE id = ?",
+            arrayOf(OPERATION_ID)
+        )
+
+        assertNull(dao.getOperation(OPERATION_ID))
+        assertNull(dao.getItem(ITEM_ID))
+    }
+
+    @Test
+    fun databaseRejectsJournalItemWithMissingParentOperation() = runBlocking {
+        val orphan = VaultOperationItemEntity(
+            id = "orphan-item",
+            operationId = "missing-operation",
+            sourceUri = "content://source/orphan",
+            outputUri = null,
+            originalDisplayName = "orphan.bin",
+            mimeType = "application/octet-stream",
+            expectedSizeBytes = 1L,
+            status = OperationItemStatus.PENDING,
+            createdAtEpochMs = 1L,
+            updatedAtEpochMs = 1L
+        )
+
+        val result = runCatching { dao.insertItems(listOf(orphan)) }
+
+        assertTrue(result.isFailure)
+        assertNull(dao.getItem("orphan-item"))
+    }
+
     companion object {
         private const val OPERATION_ID = "room-recovery-operation"
         private const val ITEM_ID = "room-recovery-item"
