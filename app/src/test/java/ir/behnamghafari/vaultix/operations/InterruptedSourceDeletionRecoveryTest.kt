@@ -221,4 +221,92 @@ class InterruptedSourceDeletionRecoveryTest {
         assertFalse(deletionJournal.completed)
     }
 
+
+    @Test
+    fun wrongPasswordNeverInvokesSourceDeleterOrChangesJournal() = runBlocking {
+        val journal = Journal()
+        var deleteCalled = false
+        val recovery = InterruptedSourceDeletionRecovery(
+            journal,
+            outputVerifier = { _, password -> password.contentEquals(byteArrayOf(4, 5, 6)) },
+            sourceDeleter = { deleteCalled = true; SafSourceDeletionResult.DELETED }
+        )
+        val result = recovery.resume("op-lock", byteArrayOf(1, 2, 3))
+        assertEquals(InterruptedSourceDeletionState.OUTPUT_NOT_VERIFIED, result.state)
+        assertFalse(deleteCalled)
+        assertFalse(journal.removed)
+        assertFalse(journal.completed)
+        assertEquals(OperationStatus.SOURCE_DELETE_REQUESTED, journal.operation.status)
+    }
+
+    @Test
+    fun verifierIoFailureIsFailClosed() = runBlocking {
+        val journal = Journal()
+        var deleteCalled = false
+        val recovery = InterruptedSourceDeletionRecovery(
+            journal,
+            outputVerifier = { _, _ -> throw java.io.IOException("output temporarily unavailable") },
+            sourceDeleter = { deleteCalled = true; SafSourceDeletionResult.DELETED }
+        )
+        val result = recovery.resume("op-lock", byteArrayOf(1))
+        assertEquals(InterruptedSourceDeletionState.OUTPUT_NOT_VERIFIED, result.state)
+        assertFalse(deleteCalled)
+        assertFalse(journal.completed)
+    }
+
+    @Test
+    fun permissionRevocationDuringDeletionIsJournaledAsRetryable() = runBlocking {
+        val journal = Journal()
+        val recovery = InterruptedSourceDeletionRecovery(
+            journal,
+            outputVerifier = { _, _ -> true },
+            sourceDeleter = { throw SecurityException("permission revoked") },
+            now = { 60L }
+        )
+        val result = recovery.resume("op-lock", byteArrayOf(1))
+        assertEquals(InterruptedSourceDeletionState.SOURCE_RETAINED_RETRYABLE, result.state)
+        assertEquals(SafSourceDeletionResult.PERMISSION_REVOKED, result.deletionResult)
+        assertEquals("SOURCE_DELETE_PERMISSION_REVOKED", journal.failureCode)
+        assertFalse(journal.removed)
+        assertFalse(journal.completed)
+    }
+
+    @Test
+    fun providerRuntimeFailureIsJournaledAsRetryable() = runBlocking {
+        val journal = Journal()
+        val recovery = InterruptedSourceDeletionRecovery(
+            journal,
+            outputVerifier = { _, _ -> true },
+            sourceDeleter = { throw IllegalStateException("provider unavailable") },
+            now = { 61L }
+        )
+        val result = recovery.resume("op-lock", byteArrayOf(1))
+        assertEquals(InterruptedSourceDeletionState.SOURCE_RETAINED_RETRYABLE, result.state)
+        assertEquals(SafSourceDeletionResult.PROVIDER_UNAVAILABLE, result.deletionResult)
+        assertEquals("SOURCE_DELETE_PROVIDER_UNAVAILABLE", journal.failureCode)
+        assertFalse(journal.removed)
+        assertFalse(journal.completed)
+    }
+
+    @Test
+    fun inconsistentRetryJournalIsRejectedBeforeOutputVerification() = runBlocking {
+        val journal = Journal().apply {
+            operation = operation.copy(status = OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE)
+            items = items.map { it.copy(status = OperationItemStatus.SOURCE_DELETE_REQUESTED) }
+        }
+        var verifyCalled = false
+        var deleteCalled = false
+        val recovery = InterruptedSourceDeletionRecovery(
+            journal,
+            outputVerifier = { _, _ -> verifyCalled = true; true },
+            sourceDeleter = { deleteCalled = true; SafSourceDeletionResult.DELETED }
+        )
+        val result = recovery.resume("op-lock", byteArrayOf(1))
+        assertEquals(InterruptedSourceDeletionState.JOURNAL_REJECTED, result.state)
+        assertFalse(verifyCalled)
+        assertFalse(deleteCalled)
+        assertFalse(journal.removed)
+        assertFalse(journal.completed)
+    }
+
 }
