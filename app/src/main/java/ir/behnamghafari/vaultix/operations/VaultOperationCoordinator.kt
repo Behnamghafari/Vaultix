@@ -3,6 +3,7 @@ package ir.behnamghafari.vaultix.operations
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.FileProvider
 import ir.behnamghafari.vaultix.crypto.Vlt1Container
 import ir.behnamghafari.vaultix.crypto.Vlt1OutputNamePolicy
 import ir.behnamghafari.vaultix.crypto.Vlt1PasswordPolicy
@@ -14,7 +15,7 @@ import ir.behnamghafari.vaultix.storage.ContentResolverPendingMediaStoreGateway
 import ir.behnamghafari.vaultix.storage.ContentResolverPrivateSourceStager
 import ir.behnamghafari.vaultix.storage.ContentResolverSafSourceDeleter
 import ir.behnamghafari.vaultix.storage.ContentResolverStorageAccess
-import ir.behnamghafari.vaultix.storage.JournaledMediaStorePendingOutputPublisher
+import ir.behnamghafari.vaultix.storage.PrivateVaultOutputPublisher
 import ir.behnamghafari.vaultix.storage.JournaledMediaStorePlaintextPublisher
 import ir.behnamghafari.vaultix.storage.PendingMediaStoreGateway
 import ir.behnamghafari.vaultix.storage.PendingMediaStoreRecovery
@@ -62,7 +63,16 @@ class VaultOperationCoordinator(
 ) {
     private val appContext = context.applicationContext
     private val sourceStager = ContentResolverPrivateSourceStager(contentResolver)
-    private val publisher = JournaledMediaStorePendingOutputPublisher(gateway)
+    private val publisher = PrivateVaultOutputPublisher(
+        vaultDirectory = privateDirectory("vault"),
+        uriForFile = { file ->
+            FileProvider.getUriForFile(
+                appContext,
+                "${appContext.packageName}.files",
+                file
+            ).toString()
+        }
+    )
     private val plaintextPublisher = JournaledMediaStorePlaintextPublisher(gateway) { uri ->
         contentResolver.openInputStream(Uri.parse(uri))
     }
@@ -154,8 +164,6 @@ class VaultOperationCoordinator(
                 encryptedSource = encryptedTemp.file,
                 operationItemId = itemId,
                 displayName = outputName,
-                mimeType = ENCRYPTED_MIME_TYPE,
-                relativePath = OUTPUT_RELATIVE_PATH,
                 passwordUtf8 = password,
                 verifier = outputVerifier,
                 persistPendingUri = { uri ->
