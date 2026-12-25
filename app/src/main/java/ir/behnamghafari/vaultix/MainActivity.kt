@@ -1470,7 +1470,7 @@ private fun OperationDetailsDialog(
                 }
                 if (canRecoverSourceDeletion) {
                     Text(
-                        "Vaultix will authenticate the saved encrypted output again before attempting deletion of the exact original file. Encryption will not be repeated.",
+                        "No file is deleted automatically. After you enter the original password and tap VERIFY & RESUME, Vaultix authenticates the saved encrypted output again before attempting deletion of the exact original file. Encryption will not be repeated.",
                         color = VaultMuted,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
