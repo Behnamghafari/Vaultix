@@ -2,7 +2,7 @@
 
 **Your Files. Your Privacy.**
 
-Vaultix is an offline-first Android application for securely encrypting and decrypting files of any type.
+Vaultix is an offline-first Android application for securely encrypting and decrypting files of any type. The current supported Android baseline is Android 10 (API 29) and newer, because safe output publication relies on MediaStore pending-item transactions.
 
 ## Product principles
 
