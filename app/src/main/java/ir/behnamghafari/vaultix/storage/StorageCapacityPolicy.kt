@@ -2,7 +2,6 @@ package ir.behnamghafari.vaultix.storage
 
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 
 class StorageCapacityException(message: String) : IOException(message)
 
@@ -41,6 +40,13 @@ object StorageCapacityPolicy {
         requireAvailable(availableSpaceBytes(directory), requiredBytes, reserveBytes)
     }
 
+    /**
+     * Checks the full peak requirement against both destination directories.
+     *
+     * The directories may be on different mounted filesystems. Filesystem name/type
+     * strings are not a reliable identity, so each location is checked independently.
+     * This is intentionally conservative when both directories share one filesystem.
+     */
     fun requireEncryptionCapacity(
         encryptedDirectory: File,
         verificationDirectory: File,
@@ -49,24 +55,16 @@ object StorageCapacityPolicy {
         availableSpaceBytes: (File) -> Long = { it.usableSpace },
         reserveBytes: Long = DEFAULT_RESERVE_BYTES
     ) {
-        require(encryptedBytes >= 0L && verificationBytes >= 0L)
+        require(encryptedBytes >= 0L && verificationBytes >= 0L) {
+            "Storage requirements cannot be negative"
+        }
         val combined = try {
             Math.addExact(encryptedBytes, verificationBytes)
         } catch (_: ArithmeticException) {
             throw StorageCapacityException("The requested operation exceeds supported storage capacity")
         }
-        val sameStore = runCatching {
-            val a = Files.getFileStore(encryptedDirectory.toPath())
-            val b = Files.getFileStore(verificationDirectory.toPath())
-            a.name() == b.name() && a.type() == b.type()
-        }.getOrDefault(false)
 
-        if (sameStore) {
-            requireDirectoryCapacity(encryptedDirectory, combined, availableSpaceBytes, reserveBytes)
-        } else {
-            // Conservative when filesystem identity cannot be established.
-            requireDirectoryCapacity(encryptedDirectory, combined, availableSpaceBytes, reserveBytes)
-            requireDirectoryCapacity(verificationDirectory, combined, availableSpaceBytes, reserveBytes)
-        }
+        requireDirectoryCapacity(encryptedDirectory, combined, availableSpaceBytes, reserveBytes)
+        requireDirectoryCapacity(verificationDirectory, combined, availableSpaceBytes, reserveBytes)
     }
 }
