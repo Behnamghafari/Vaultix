@@ -106,8 +106,8 @@ private fun VaultixHome() {
         )
     }
 
-    var selectedForEncryption by remember { mutableStateOf<SelectedDocument?>(null) }
-    var selectedForDecryption by remember { mutableStateOf<SelectedDocument?>(null) }
+    var selectedForEncryption by remember { mutableStateOf<List<SelectedDocument>>(emptyList()) }
+    var selectedForDecryption by remember { mutableStateOf<List<SelectedDocument>>(emptyList()) }
     var showEncryptionDialog by remember { mutableStateOf(false) }
     var showDecryptionDialog by remember { mutableStateOf(false) }
     var decryptPassword by remember { mutableStateOf("") }
@@ -116,6 +116,9 @@ private fun VaultixHome() {
     var isEncrypting by remember { mutableStateOf(false) }
     var isDecrypting by remember { mutableStateOf(false) }
     var operationError by remember { mutableStateOf<String?>(null) }
+    var batchStatus by remember { mutableStateOf<String?>(null) }
+    var batchProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var batchFailures by remember { mutableStateOf<List<String>>(emptyList()) }
     var completedResult by remember { mutableStateOf<EncryptedOperationResult?>(null) }
     var decryptedResult by remember { mutableStateOf<DecryptedOperationResult?>(null) }
     var recoveryNotice by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -195,10 +198,10 @@ private fun VaultixHome() {
     }
 
     val encryptPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) {
-        selectedForEncryption = retainReadPermission(it)
-        if (it != null) {
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        selectedForEncryption = uris.mapNotNull(::retainReadPermission)
+        if (selectedForEncryption.isNotEmpty()) {
             operationError = null
             completedResult = null
             password = ""
@@ -209,10 +212,10 @@ private fun VaultixHome() {
 
 
     val decryptPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) {
-        selectedForDecryption = retainReadPermission(it)
-        if (it != null) {
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        selectedForDecryption = uris.mapNotNull(::retainReadPermission)
+        if (selectedForDecryption.isNotEmpty()) {
             operationError = null
             completedResult = null
             decryptedResult = null
@@ -222,7 +225,7 @@ private fun VaultixHome() {
     }
 
     fun startEncryption() {
-        val selected = selectedForEncryption ?: return
+        val selected = selectedForEncryption.toList().takeIf { it.isNotEmpty() } ?: return
         val assessment = Vlt1PasswordPolicy.assess(password)
         if (!assessment.isValid || password != confirmPassword || isEncrypting) return
 
@@ -232,23 +235,30 @@ private fun VaultixHome() {
         showEncryptionDialog = false
         operationError = null
         completedResult = null
+        batchStatus = null
+        batchProgress = 0 to selected.size
+        batchFailures = emptyList()
         isEncrypting = true
 
         scope.launch {
+            val failures = mutableListOf<String>()
+            var succeeded = 0
             try {
-                completedResult = coordinator.encryptSelectedDocument(
-                    sourceUri = selected.uri,
-                    passwordUtf8 = passwordBytes
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                operationError = when (failure) {
-                    is SecurityException -> "Vaultix no longer has permission to read this file. Select it again."
-                    is IllegalArgumentException -> failure.message ?: "The selected file or password is not valid."
-                    is java.io.IOException -> "Storage could not complete the operation. Check available space and try again."
-                    else -> "Encryption could not be completed. Your original file has not been changed."
+                selected.forEachIndexed { index, document ->
+                    batchProgress = (index + 1) to selected.size
+                    val itemPassword = passwordBytes.copyOf()
+                    try {
+                        completedResult = coordinator.encryptSelectedDocument(sourceUri = document.uri, passwordUtf8 = itemPassword)
+                        succeeded++
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        failures += (document.uri.lastPathSegment ?: ("File " + (index + 1))) + ": " + (failure.message ?: "Encryption failed")
+                    } finally { itemPassword.fill(0) }
                 }
+                batchFailures = failures
+                batchStatus = "Encryption finished: " + succeeded + " of " + selected.size + " files completed."
+                if (failures.isNotEmpty()) operationError = failures.size.toString() + " file(s) could not be encrypted. Other files continued independently."
             } finally {
                 passwordBytes.fill(0)
                 isEncrypting = false
@@ -258,7 +268,7 @@ private fun VaultixHome() {
 
 
     fun startDecryption() {
-        val selected = selectedForDecryption ?: return
+        val selected = selectedForDecryption.toList().takeIf { it.isNotEmpty() } ?: return
         val assessment = Vlt1PasswordPolicy.assess(decryptPassword)
         if (!assessment.isValid || isDecrypting || isEncrypting) return
 
@@ -268,23 +278,30 @@ private fun VaultixHome() {
         operationError = null
         completedResult = null
         decryptedResult = null
+        batchStatus = null
+        batchProgress = 0 to selected.size
+        batchFailures = emptyList()
         isDecrypting = true
 
         scope.launch {
+            val failures = mutableListOf<String>()
+            var succeeded = 0
             try {
-                decryptedResult = coordinator.decryptSelectedDocument(
-                    sourceUri = selected.uri,
-                    passwordUtf8 = passwordBytes
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                operationError = when (failure) {
-                    is SecurityException -> "Vaultix no longer has permission to read this file. Select it again."
-                    is IllegalArgumentException -> "The password is incorrect or the selected file is not a valid VLT1 container."
-                    is java.io.IOException -> "Storage could not complete the restore. Check available space and try again."
-                    else -> "Decryption could not be completed. No restored file was published."
+                selected.forEachIndexed { index, document ->
+                    batchProgress = (index + 1) to selected.size
+                    val itemPassword = passwordBytes.copyOf()
+                    try {
+                        decryptedResult = coordinator.decryptSelectedDocument(sourceUri = document.uri, passwordUtf8 = itemPassword)
+                        succeeded++
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        failures += (document.uri.lastPathSegment ?: ("File " + (index + 1))) + ": " + (failure.message ?: "Decryption failed")
+                    } finally { itemPassword.fill(0) }
                 }
+                batchFailures = failures
+                batchStatus = "Decryption finished: " + succeeded + " of " + selected.size + " files completed."
+                if (failures.isNotEmpty()) operationError = failures.size.toString() + " file(s) could not be restored. Other files continued independently."
             } finally {
                 passwordBytes.fill(0)
                 isDecrypting = false
@@ -351,11 +368,11 @@ private fun VaultixHome() {
             Text("FILE SECURITY", color = VaultMuted, fontSize = 11.sp, letterSpacing = 1.4.sp)
 
             ActionCard(
-                title = "Encrypt a file",
-                description = "Create a protected .vltx copy of a document, photo or archive.",
-                action = "CHOOSE FILE",
-                selected = selectedForEncryption?.uri?.lastPathSegment,
-                permissionRetained = selectedForEncryption?.persistedReadPermission,
+                title = "Encrypt files",
+                description = "Select one or more documents, photos or archives to create protected .vltx copies.",
+                action = "CHOOSE FILES",
+                selected = selectedForEncryption.takeIf { it.isNotEmpty() }?.let { if (it.size == 1) it.first().uri.lastPathSegment else it.size.toString() + " files selected" },
+                permissionRetained = selectedForEncryption.takeIf { it.isNotEmpty() }?.all { it.persistedReadPermission },
                 enabled = !isEncrypting && !isDecrypting,
                 onClick = {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -366,11 +383,11 @@ private fun VaultixHome() {
             )
 
             ActionCard(
-                title = "Decrypt a file",
-                description = "Open a Vaultix .vltx container and restore its original contents.",
-                action = "SELECT .VLTX FILE",
-                selected = selectedForDecryption?.uri?.lastPathSegment,
-                permissionRetained = selectedForDecryption?.persistedReadPermission,
+                title = "Decrypt files",
+                description = "Select one or more .vltx containers and restore their original contents.",
+                action = "SELECT .VLTX FILES",
+                selected = selectedForDecryption.takeIf { it.isNotEmpty() }?.let { if (it.size == 1) it.first().uri.lastPathSegment else it.size.toString() + " files selected" },
+                permissionRetained = selectedForDecryption.takeIf { it.isNotEmpty() }?.all { it.persistedReadPermission },
                 enabled = !isEncrypting && !isDecrypting,
                 onClick = {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -394,7 +411,7 @@ private fun VaultixHome() {
                                 color = VaultBlue,
                                 strokeWidth = 2.dp
                             )
-                            Text(if (isEncrypting) "  Encrypting and verifying your file…" else "  Decrypting and verifying your file…", color = VaultSilver, fontSize = 13.sp)
+                            Text(if (isEncrypting) "  Encrypting file " + (batchProgress?.first ?: 0) + " of " + (batchProgress?.second ?: 0) + "…" else "  Decrypting file " + (batchProgress?.first ?: 0) + " of " + (batchProgress?.second ?: 0) + "…", color = VaultSilver, fontSize = 13.sp)
                         }
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
@@ -408,6 +425,13 @@ private fun VaultixHome() {
                         )
                     }
                 }
+            }
+
+            batchStatus?.let { message ->
+                StatusCard(title = "Batch completed", message = message, success = batchFailures.isEmpty())
+            }
+            batchFailures.takeIf { it.isNotEmpty() }?.let { failures ->
+                StatusCard(title = "Files needing attention", message = failures.joinToString("\n"), success = false)
             }
 
             operationError?.let { message ->
@@ -515,7 +539,7 @@ private fun VaultixHome() {
 
     if (showDecryptionDialog) {
         DecryptionPasswordDialog(
-            fileName = selectedForDecryption?.uri?.lastPathSegment ?: "Encrypted file",
+            fileName = selectedForDecryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "Encrypted file" else it.size.toString() + " encrypted files" },
             password = decryptPassword,
             onPasswordChange = { decryptPassword = it },
             onDismiss = {
@@ -528,7 +552,7 @@ private fun VaultixHome() {
 
     if (showEncryptionDialog) {
         EncryptionPasswordDialog(
-            fileName = selectedForEncryption?.uri?.lastPathSegment ?: "Selected file",
+            fileName = selectedForEncryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "Selected file" else it.size.toString() + " files" },
             password = password,
             confirmPassword = confirmPassword,
             onPasswordChange = { password = it },
