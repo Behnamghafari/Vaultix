@@ -144,6 +144,11 @@ private fun VaultixHome() {
         VaultixDatabase.getInstance(context).vaultOperationDao().observeRecentOperations()
     }.collectAsState(initial = emptyList())
 
+    // Keep interrupted and permission-blocked batches visible after process restart.
+    val openBatches by remember(batchQueueDao) {
+        batchQueueDao.observeOpenBatches()
+    }.collectAsState(initial = emptyList())
+
     val filteredOperations = remember(recentOperations, historyQuery, historyFilter) {
         val query = historyQuery.trim().lowercase(java.util.Locale.ROOT)
         recentOperations.filter { entry ->
@@ -602,6 +607,40 @@ private fun VaultixHome() {
                 )
             }
 
+            if (openBatches.isNotEmpty()) {
+                Surface(modifier = Modifier.fillMaxWidth(), color = VaultPanel, shape = RoundedCornerShape(18.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Saved batch queue", color = VaultSilver, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        openBatches.forEach { entry ->
+                            val completedCount = entry.items.count { it.status == BatchQueueItemStatus.COMPLETED }
+                            val kind = if (entry.batch.type == BatchQueueType.LOCK) "Encryption" else "Decryption"
+                            val state = when (entry.batch.status) {
+                                BatchQueueStatus.READY -> "Ready"
+                                BatchQueueStatus.RUNNING -> "Running"
+                                BatchQueueStatus.PAUSED_NEEDS_PASSWORD -> "Paused — password required"
+                                BatchQueueStatus.NEEDS_ATTENTION -> "Needs attention"
+                                BatchQueueStatus.COMPLETED_WITH_ERRORS -> "Completed with errors"
+                                BatchQueueStatus.COMPLETED -> "Completed"
+                                BatchQueueStatus.CANCELLED -> "Cancelled"
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("$kind · $state · $completedCount/${entry.items.size} completed", color = VaultBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                entry.items.forEach { item ->
+                                    val itemState = when (item.status) {
+                                        BatchQueueItemStatus.QUEUED -> "Queued"
+                                        BatchQueueItemStatus.PROCESSING -> "Interrupted — review required"
+                                        BatchQueueItemStatus.COMPLETED -> "Completed"
+                                        BatchQueueItemStatus.FAILED -> "Failed"
+                                        BatchQueueItemStatus.NEEDS_PERMISSION -> "Access required"
+                                        BatchQueueItemStatus.NEEDS_REVIEW -> "Review required"
+                                    }
+                                    Text("• ${item.displayName} — $itemState", color = if (item.status == BatchQueueItemStatus.NEEDS_REVIEW || item.status == BatchQueueItemStatus.NEEDS_PERMISSION || item.status == BatchQueueItemStatus.FAILED) VaultSilver else VaultMuted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             completedResult?.let { result ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
