@@ -68,7 +68,8 @@ enum class SafSourceDeletionResult {
  */
 class ContentResolverSafSourceDeleter(
     private val contentResolver: ContentResolver,
-    private val storageAccess: StorageAccess
+    private val storageAccess: StorageAccess,
+    private val deleteDocument: (ContentResolver, Uri) -> Boolean = DocumentsContract::deleteDocument
 ) {
     fun deleteExactDocument(uri: String): SafSourceDeletionResult {
         val snapshot = try {
@@ -86,7 +87,7 @@ class ContentResolverSafSourceDeleter(
         }
 
         return try {
-            if (DocumentsContract.deleteDocument(contentResolver, Uri.parse(uri))) {
+            if (deleteDocument(contentResolver, Uri.parse(uri))) {
                 SafSourceDeletionResult.DELETED
             } else {
                 SafSourceDeletionResult.PROVIDER_REJECTED
