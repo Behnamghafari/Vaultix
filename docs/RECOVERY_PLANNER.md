@@ -55,8 +55,13 @@ SOURCE_DELETE_REQUESTED or SOURCE_DELETE_FAILED_RETRYABLE:
   operations fail closed without calling the source deleter.
 
 This path is exposed by the coordinator but is not enabled as an automatic startup action.
-The UI must explicitly request the password before invoking it. Real-device SAF provider
-validation is still required before enabling destructive behavior by default.
+On each app start, the UI queries Room for LOCK operations in SOURCE_DELETE_REQUESTED or
+SOURCE_DELETE_FAILED_RETRYABLE and surfaces a notice directing the user to History. The operation
+and item journal rows, exact source URI, and exact output URI remain durable across a database
+close/reopen; a Room persistence test covers both interrupted checkpoints. The UI must explicitly
+request the password and the user must tap VERIFY & RESUME before invoking recovery. Startup never
+calls the source deleter. Real-device SAF provider validation and forced-stop/device-restart
+instrumentation are still required before enabling destructive behavior by default.
 
 ## Safety decisions
 
