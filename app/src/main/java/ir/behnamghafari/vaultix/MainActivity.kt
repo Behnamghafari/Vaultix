@@ -1055,27 +1055,11 @@ private fun VaultixHome() {
             entry = entry,
             onDismiss = { selectedHistoryEntry = null },
             onRecoverSourceDeletion = { operationId, enteredPassword ->
-                scope.launch {
-                    val passwordBytes = enteredPassword.toByteArray(Charsets.UTF_8)
-                    val outcome = runCatching {
-                        coordinator.recoverInterruptedSourceDeletion(operationId, passwordBytes)
-                    }.getOrNull()
+                val passwordBytes = enteredPassword.toByteArray(Charsets.UTF_8)
+                try {
+                    coordinator.recoverInterruptedSourceDeletion(operationId, passwordBytes)
+                } finally {
                     passwordBytes.fill(0)
-                    recoveryNotice = when (outcome?.state) {
-                        InterruptedSourceDeletionState.COMPLETED ->
-                            "The encrypted output was authenticated and the original source was deleted."
-                        InterruptedSourceDeletionState.SOURCE_ALREADY_MISSING ->
-                            "The encrypted output was authenticated. The original source was already missing."
-                        InterruptedSourceDeletionState.SOURCE_RETAINED_RETRYABLE ->
-                            "The original source was retained. Its deletion can be retried after checking access."
-                        InterruptedSourceDeletionState.OUTPUT_NOT_VERIFIED ->
-                            "The password or encrypted output did not pass authentication. The original source was not deleted."
-                        InterruptedSourceDeletionState.OPERATION_NOT_FOUND,
-                        InterruptedSourceDeletionState.JOURNAL_REJECTED,
-                        InterruptedSourceDeletionState.UNSUPPORTED_OPERATION,
-                        null ->
-                            "Recovery could not be completed. The original source was not intentionally deleted."
-                    }
                 }
             }
         )
@@ -1436,8 +1420,9 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
 private fun OperationDetailsDialog(
     entry: VaultOperationWithItems,
     onDismiss: () -> Unit,
-    onRecoverSourceDeletion: (String, String) -> Unit
+    onRecoverSourceDeletion: suspend (String, String) -> ir.behnamghafari.vaultix.operations.InterruptedSourceDeletionOutcome
 ) {
+    val recoveryScope = rememberCoroutineScope()
     val operation = entry.operation
     var recoveryPassword by remember(operation.id) { mutableStateOf("") }
     var recoveryMessage by remember(operation.id) { mutableStateOf<String?>(null) }
@@ -1514,11 +1499,31 @@ private fun OperationDetailsDialog(
                     Button(
                         enabled = recoveryPasswordAssessment.isValid && !recoveryInProgress,
                         onClick = {
-                            recoveryInProgress = true
-                            recoveryMessage = "Authenticating the saved encrypted output…"
-                            onRecoverSourceDeletion(operation.id, recoveryPassword)
-                            recoveryPassword = ""
-                            recoveryInProgress = false
+                            recoveryScope.launch {
+                                recoveryInProgress = true
+                                recoveryMessage = "Authenticating the saved encrypted output…"
+                                val enteredPassword = recoveryPassword
+                                recoveryPassword = ""
+                                recoveryMessage = runCatching {
+                                    when (onRecoverSourceDeletion(operation.id, enteredPassword).state) {
+                                        InterruptedSourceDeletionState.COMPLETED ->
+                                            "Verified. The original source was deleted successfully."
+                                        InterruptedSourceDeletionState.SOURCE_ALREADY_MISSING ->
+                                            "Verified. The original source was already missing."
+                                        InterruptedSourceDeletionState.SOURCE_RETAINED_RETRYABLE ->
+                                            "The original source was retained. Check provider access and retry."
+                                        InterruptedSourceDeletionState.OUTPUT_NOT_VERIFIED ->
+                                            "Authentication failed. The original source was not deleted."
+                                        InterruptedSourceDeletionState.JOURNAL_REJECTED,
+                                        InterruptedSourceDeletionState.OPERATION_NOT_FOUND,
+                                        InterruptedSourceDeletionState.UNSUPPORTED_OPERATION ->
+                                            "Recovery was rejected. The original source was not deleted."
+                                    }
+                                }.getOrElse {
+                                    "Recovery failed. The original source was not intentionally deleted."
+                                }
+                                recoveryInProgress = false
+                            }
                         }
                     ) {
                         Text("VERIFY & RESUME")
@@ -1698,5 +1703,3 @@ private suspend fun reconcileDurableBatchQueues(
         val reconciledItems = batchQueueDao.getItems(batch.id)
         reviewItems += reconciledItems.count { it.status == BatchQueueItemStatus.NEEDS_REVIEW }
         permissionItems += reconciledItems.count { it.status == BatchQueueItemStatus.NEEDS_PERMISSION }
-        val finalStatus = when {
-            reconciledItems.any {
