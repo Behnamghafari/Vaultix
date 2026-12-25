@@ -97,6 +97,7 @@ class PrivateTempRecovery(
         private val PLAIN_TEMP = Regex("vaultix-$UUID_TEXT\\.tmp")
 
         val ALLOWED_DIRECTORIES = listOf(
+            AllowedDirectory("vault", PLAIN_TEMP),
             AllowedDirectory("source-staging", SOURCE_TEMP),
             AllowedDirectory("encrypted-staging", ENCRYPTED_TEMP),
             AllowedDirectory("verification", PLAIN_TEMP),
