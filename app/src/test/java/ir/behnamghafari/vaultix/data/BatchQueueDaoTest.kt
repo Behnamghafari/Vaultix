@@ -158,6 +158,21 @@ class BatchQueueDaoTest {
     }
 
     @Test
+    fun itemThatIsNoLongerPermissionBlockedCannotBeRestoredAgain() = runBlocking {
+        val batch = batch(status = BatchQueueStatus.PAUSED_NEEDS_PASSWORD)
+        val queued = item("already-queued", batch.id, 0)
+        dao.insertBatchWithItems(batch, listOf(queued))
+
+        assertFalse(dao.restoreReadGrantForExactSource(queued.id, queued.sourceUri, 53L))
+
+        val unchanged = dao.getItem(queued.id)!!
+        assertEquals(BatchQueueItemStatus.QUEUED, unchanged.status)
+        assertTrue(unchanged.persistedReadPermission)
+        assertEquals(10L, unchanged.updatedAtEpochMs)
+        assertEquals(BatchQueueStatus.PAUSED_NEEDS_PASSWORD, dao.getBatch(batch.id)!!.status)
+    }
+
+    @Test
     fun queueDoesNotBecomeResumableWhileAnotherItemStillNeedsReview() = runBlocking {
         val batch = batch(status = BatchQueueStatus.NEEDS_ATTENTION)
         val blocked = item("blocked", batch.id, 0, persisted = false).copy(

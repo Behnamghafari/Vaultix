@@ -128,11 +128,13 @@ abstract class BatchQueueDao {
             item.sourceUri != selectedSourceUri
         ) return false
 
+        // Validate the parent before changing the item, so a failed recovery
+        // cannot leave a partially updated queue entry.
+        val batch = getBatch(item.batchId) ?: return false
         if (markExactSourceReadGrantRestored(itemId, selectedSourceUri, now) != 1) {
             return false
         }
 
-        val batch = getBatch(item.batchId) ?: return false
         val items = getItems(item.batchId)
         val resumableQueue = items.isNotEmpty() &&
             items.any { it.status == BatchQueueItemStatus.QUEUED } &&
