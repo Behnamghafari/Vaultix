@@ -55,7 +55,7 @@ class JournaledMediaStorePendingOutputPublisher(
             }
 
             gateway.openOutput(uri)?.use { output ->
-                encryptedSource.inputStream().use { input -> input.copyTo(output) }
+                encryptedSource.inputStream().use { input -> SecureStreamCopy.copy(input, output) }
                 output.flush()
             } ?: throw IllegalStateException("MediaStore output stream is unavailable")
 
