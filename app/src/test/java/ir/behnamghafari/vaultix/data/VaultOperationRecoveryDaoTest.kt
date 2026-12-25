@@ -539,6 +539,36 @@ class VaultOperationRecoveryDaoTest {
     }
 
     @Test
+    fun startupLookupIncludesOnlyInterruptedLockSourceDeletionStates() = runBlocking {
+        insert(
+            OperationType.LOCK,
+            OperationStatus.SOURCE_DELETE_REQUESTED,
+            OperationItemStatus.SOURCE_DELETE_REQUESTED
+        )
+        assertEquals(listOf(OPERATION_ID), dao.getInterruptedSourceDeletionOperations().map { it.id })
+
+        database.clearAllTables()
+        insert(
+            OperationType.LOCK,
+            OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE,
+            OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE
+        )
+        assertEquals(listOf(OPERATION_ID), dao.getInterruptedSourceDeletionOperations().map { it.id })
+
+        database.clearAllTables()
+        insert(
+            OperationType.UNLOCK,
+            OperationStatus.SOURCE_DELETE_REQUESTED,
+            OperationItemStatus.SOURCE_DELETE_REQUESTED
+        )
+        assertTrue(dao.getInterruptedSourceDeletionOperations().isEmpty())
+
+        database.clearAllTables()
+        insert(OperationType.LOCK, OperationStatus.COMPLETED, OperationItemStatus.COMPLETED)
+        assertTrue(dao.getInterruptedSourceDeletionOperations().isEmpty())
+    }
+
+    @Test
     fun roomCreatesAllJournalLookupIndexes() {
         val expected = setOf(
             "index_vault_operations_status",
