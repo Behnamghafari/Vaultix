@@ -308,10 +308,25 @@ private fun VaultixHome() {
     }
 
     suspend fun finishBatch(batchId: String, hasErrors: Boolean) {
+        val itemStatuses = batchQueueDao.getItems(batchId).map { it.status }
+        val finalStatus = when {
+            itemStatuses.any {
+                it == BatchQueueItemStatus.QUEUED ||
+                    it == BatchQueueItemStatus.PROCESSING
+            } -> BatchQueueStatus.PAUSED_NEEDS_PASSWORD
+            itemStatuses.any {
+                it == BatchQueueItemStatus.NEEDS_PERMISSION ||
+                    it == BatchQueueItemStatus.NEEDS_REVIEW
+            } -> BatchQueueStatus.NEEDS_ATTENTION
+            itemStatuses.any { it == BatchQueueItemStatus.FAILED } || hasErrors ->
+                BatchQueueStatus.COMPLETED_WITH_ERRORS
+            itemStatuses.isNotEmpty() && itemStatuses.all {
+                it == BatchQueueItemStatus.COMPLETED
+            } -> BatchQueueStatus.COMPLETED
+            else -> BatchQueueStatus.NEEDS_ATTENTION
+        }
         batchQueueDao.compareAndSetBatchStatus(
-            batchId, BatchQueueStatus.RUNNING,
-            if (hasErrors) BatchQueueStatus.COMPLETED_WITH_ERRORS else BatchQueueStatus.COMPLETED,
-            System.currentTimeMillis()
+            batchId, BatchQueueStatus.RUNNING, finalStatus, System.currentTimeMillis()
         )
     }
 
