@@ -26,7 +26,14 @@ data class StagedPrivateSource(
     }
 }
 
-class PrivateSourceStager {
+class PrivateSourceStager(
+    private val availableSpaceBytes: (File) -> Long = { it.usableSpace },
+    private val minimumFreeSpaceBytes: Long = StorageCapacityPolicy.DEFAULT_RESERVE_BYTES
+) {
+    init {
+        require(minimumFreeSpaceBytes >= 0L) { "Minimum free-space reserve cannot be negative" }
+    }
+
     fun stage(
         openInput: () -> InputStream?,
         stagingDirectory: File,
@@ -45,13 +52,29 @@ class PrivateSourceStager {
             it.isWhitespace() || it.isISOControl()
         })) { "Source MIME type is invalid" }
 
+        expectedSizeBytes?.let { expected ->
+            StorageCapacityPolicy.requireAvailable(
+                availableSpaceBytes(stagingDirectory), expected, minimumFreeSpaceBytes
+            )
+        }
+
         val input = openInput() ?: throw IllegalStateException("Selected source cannot be opened")
         val staged = File(stagingDirectory, "vaultix-source-${UUID.randomUUID()}.tmp")
         try {
             var total = 0L
             input.use { source ->
                 FileOutputStream(staged).use { fileOut ->
-                    total = SecureStreamCopy.copy(source, fileOut)
+                    total = SecureStreamCopy.copy(
+                        input = source,
+                        output = fileOut,
+                        beforeWrite = { _, nextChunkBytes ->
+                            StorageCapacityPolicy.requireAvailable(
+                                availableSpaceBytes(stagingDirectory),
+                                nextChunkBytes.toLong(),
+                                minimumFreeSpaceBytes
+                            )
+                        }
+                    )
                     fileOut.flush()
                     fileOut.fd.sync()
                 }

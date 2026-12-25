@@ -17,6 +17,7 @@ import ir.behnamghafari.vaultix.storage.JournaledMediaStorePlaintextPublisher
 import ir.behnamghafari.vaultix.storage.PendingMediaStoreGateway
 import ir.behnamghafari.vaultix.storage.PendingMediaStoreRecovery
 import ir.behnamghafari.vaultix.storage.MediaStoreInputPolicy
+import ir.behnamghafari.vaultix.storage.StorageCapacityException
 import ir.behnamghafari.vaultix.storage.Vlt1ContentResolverOutputVerifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -352,6 +353,7 @@ class VaultOperationCoordinator(
     }
 
     private fun Throwable.toVaultixErrorCode(): String = when (this) {
+        is StorageCapacityException -> "INSUFFICIENT_STORAGE"
         is SecurityException -> "SOURCE_PERMISSION_DENIED"
         is IllegalArgumentException -> "INVALID_INPUT"
         is java.io.IOException -> "STORAGE_IO_FAILED"

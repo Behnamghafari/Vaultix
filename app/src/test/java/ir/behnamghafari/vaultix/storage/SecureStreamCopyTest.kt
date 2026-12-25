@@ -45,6 +45,27 @@ class SecureStreamCopyTest {
     }
 
     @Test
+    fun checksCapacityBeforeWritingEachChunk() {
+        val output = ByteArrayOutputStream()
+        var checks = 0
+        assertThrows(IllegalStateException::class.java) {
+            SecureStreamCopy.copy(
+                input = ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)),
+                output = output,
+                bufferSize = 2,
+                beforeWrite = { copied, next ->
+                    checks++
+                    assertEquals(output.size().toLong(), copied)
+                    assertEquals(2, next)
+                    if (checks == 2) throw IllegalStateException("capacity exhausted")
+                }
+            )
+        }
+        assertEquals(2, checks)
+        assertArrayEquals(byteArrayOf(1, 2), output.toByteArray())
+    }
+
+    @Test
     fun propagatesOutputFailureWithoutTakingOwnershipOfStreams() {
         var inputClosed = false
         val input = object : ByteArrayInputStream(byteArrayOf(1, 2, 3)) {

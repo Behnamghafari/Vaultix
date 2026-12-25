@@ -39,6 +39,58 @@ class PrivateSourceStagerTest {
     }
 
     @Test
+    fun knownSizePreflightRejectsBeforeOpeningTheProvider() {
+        val directory = Files.createTempDirectory("vaultix-stage-preflight").toFile()
+        var opened = false
+        try {
+            val stager = PrivateSourceStager(
+                availableSpaceBytes = { 100L },
+                minimumFreeSpaceBytes = 20L
+            )
+            assertThrows(StorageCapacityException::class.java) {
+                stager.stage(
+                    openInput = { opened = true; ByteArrayInputStream(byteArrayOf(1, 2, 3)) },
+                    stagingDirectory = directory,
+                    displayName = "large.bin",
+                    mimeType = null,
+                    expectedSizeBytes = 81L
+                )
+            }
+            assertFalse(opened)
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unknownSizeStreamStopsBeforeFreeSpaceReserveIsConsumedAndCleansPartialFile() {
+        val directory = Files.createTempDirectory("vaultix-stage-dynamic-space").toFile()
+        var checks = 0
+        try {
+            val stager = PrivateSourceStager(
+                availableSpaceBytes = {
+                    checks++
+                    if (checks == 1) 100_000L else 10L
+                },
+                minimumFreeSpaceBytes = 10L
+            )
+            assertThrows(StorageCapacityException::class.java) {
+                stager.stage(
+                    openInput = { ByteArrayInputStream(ByteArray(70_000) { 7 }) },
+                    stagingDirectory = directory,
+                    displayName = "unknown-size.bin",
+                    mimeType = null
+                )
+            }
+            assertTrue(checks >= 2)
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsUnexpectedSizeAndRemovesPartialStagingFile() {
         val directory = Files.createTempDirectory("vaultix-stage-size-test").toFile()
         try {

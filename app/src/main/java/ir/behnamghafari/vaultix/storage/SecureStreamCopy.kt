@@ -13,7 +13,8 @@ internal object SecureStreamCopy {
     fun copy(
         input: InputStream,
         output: OutputStream,
-        bufferSize: Int = DEFAULT_BUFFER_SIZE
+        bufferSize: Int = DEFAULT_BUFFER_SIZE,
+        beforeWrite: (bytesCopied: Long, nextChunkBytes: Int) -> Unit = { _, _ -> }
     ): Long {
         require(bufferSize > 0) { "Buffer size must be positive" }
         val buffer = ByteArray(bufferSize)
@@ -27,11 +28,15 @@ internal object SecureStreamCopy {
                     // non-empty read request; still guarantee forward progress.
                     val single = input.read()
                     if (single < 0) break
+                    val nextTotal = Math.addExact(total, 1L)
+                    beforeWrite(total, 1)
                     output.write(single)
-                    total = Math.addExact(total, 1L)
+                    total = nextTotal
                 } else {
+                    val nextTotal = Math.addExact(total, count.toLong())
+                    beforeWrite(total, count)
                     output.write(buffer, 0, count)
-                    total = Math.addExact(total, count.toLong())
+                    total = nextTotal
                 }
             }
             return total

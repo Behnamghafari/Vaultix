@@ -11,6 +11,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.FileAlreadyExistsException
 import java.security.MessageDigest
+import ir.behnamghafari.vaultix.storage.StorageCapacityException
 
 class Vlt1ContainerTest {
     @get:Rule val temp = TemporaryFolder()
@@ -196,6 +197,47 @@ class Vlt1ContainerTest {
         assertTrue(source.isFile)
         assertTrue(staging.listFiles().orEmpty().isEmpty())
         assertTrue(verification.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun encryptionRejectsInsufficientPeakScratchSpaceBeforeCreatingOutput() {
+        val source = File(temp.root, "low-space-source.bin").apply { writeBytes(ByteArray(4096) { 3 }) }
+        val staging = File(temp.root, "low-space-encrypted").apply { mkdir() }
+        val verification = File(temp.root, "low-space-verification").apply { mkdir() }
+        val container = Vlt1Container(testKdf, availableSpaceBytes = { 0L })
+
+        assertThrows(StorageCapacityException::class.java) {
+            container.encryptToVerifiedTemp(
+                source = source,
+                passwordUtf8 = "capacity-pass".toByteArray(),
+                verificationTempDirectory = verification,
+                stagingDirectory = staging
+            )
+        }
+        assertTrue(source.isFile)
+        assertTrue(staging.listFiles().orEmpty().isEmpty())
+        assertTrue(verification.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun decryptionChecksAuthenticatedPlaintextSizeBeforeCreatingOutput() {
+        val source = File(temp.root, "decrypt-capacity-source.bin").apply {
+            writeBytes(ByteArray(4096) { (it * 5).toByte() })
+        }
+        val encrypted = File(temp.root, "decrypt-capacity-source.vltx")
+        Vlt1Container(testKdf).encrypt(
+            source, encrypted, "capacity-pass".toByteArray(), temp.root
+        )
+        val outputDirectory = File(temp.root, "low-space-plaintext").apply { mkdir() }
+        val constrained = Vlt1Container(testKdf, availableSpaceBytes = { 0L })
+
+        assertThrows(StorageCapacityException::class.java) {
+            constrained.decryptToPrivateTemp(
+                encrypted, "capacity-pass".toByteArray(), outputDirectory
+            )
+        }
+        assertTrue(encrypted.isFile)
+        assertTrue(outputDirectory.listFiles().orEmpty().isEmpty())
     }
 
     @Test

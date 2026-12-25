@@ -936,6 +936,7 @@ private fun operationStatusLabel(status: OperationStatus): String = when (status
 private fun errorCodeDescription(code: String): String = when (code) {
     "SOURCE_PERMISSION_DENIED" -> "Android no longer grants access to the selected source file. Select it again."
     "INVALID_INPUT" -> "The selected file or supplied input did not pass validation."
+    "INSUFFICIENT_STORAGE" -> "Not enough free internal storage. Free up space and try again; your original file was not changed."
     "STORAGE_IO_FAILED" -> "Android storage reported a read or write failure. Check available space and permissions."
     "ENCRYPTION_OR_PUBLISH_FAILED" -> "Encryption or safe output publishing did not complete."
     "INTERRUPTED_PENDING_OUTPUT_CLEANED" -> "The app stopped during an operation. Its owned temporary output was cleaned safely."

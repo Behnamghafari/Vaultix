@@ -87,3 +87,17 @@ stream verification remain separate supported capabilities.
 - Real-device tests cover Android 10 through current supported Android versions.
 - SAF adapters are tested per provider for collision races, rename semantics, revocation,
   and process death before being enabled.
+
+
+## Private working-space preflight
+
+Vaultix checks private app storage before staging a source when the provider reports
+its size, and checks free space again before each write for providers with unknown or
+changing sizes. Encryption estimates the peak encrypted-container plus verification
+plaintext footprint using the VLT1 maximum metadata and record overhead; decryption
+checks the authenticated plaintext size before creating its output file. A 64 MiB
+reserve is retained for app/database/recovery work. If the check fails, the operation
+stops with an explicit insufficient-storage status, removes only its own partial
+private temp file, and leaves the selected source unchanged. Free-space checks are
+preflight safeguards, not a guarantee against another process consuming storage
+concurrently; all write and cleanup errors remain handled.

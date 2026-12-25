@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
+import ir.behnamghafari.vaultix.storage.StorageCapacityPolicy
 
 data class Vlt1Metadata(
     val originalDisplayName: String,
@@ -143,7 +144,8 @@ data class VerifiedVlt1Plaintext(val file: File, val metadata: Vlt1Metadata) : A
  */
 class Vlt1Container(
     private val keyDeriver: Vlt1KeyDeriver = Argon2idKeyDeriver(),
-    private val random: SecureRandom = SecureRandom()
+    private val random: SecureRandom = SecureRandom(),
+    private val availableSpaceBytes: (File) -> Long = { it.usableSpace }
 ) {
     fun encrypt(
         source: File,
@@ -194,12 +196,23 @@ class Vlt1Container(
             "A private writable verification directory is required"
         }
 
-        val tempOutput = File(stagingDirectory, "vaultix-${UUID.randomUUID()}.vltx.tmp")
         val header = newHeader()
+        val sourceSizeBytes = source.length()
+        val encryptedUpperBound = Vlt1StorageRequirements.encryptedOutputBytes(
+            sourceSizeBytes, header.chunkSize
+        )
+        StorageCapacityPolicy.requireEncryptionCapacity(
+            encryptedDirectory = stagingDirectory,
+            verificationDirectory = verificationTempDirectory,
+            encryptedBytes = encryptedUpperBound,
+            verificationBytes = sourceSizeBytes,
+            availableSpaceBytes = availableSpaceBytes
+        )
+        val tempOutput = File(stagingDirectory, "vaultix-${UUID.randomUUID()}.vltx.tmp")
         val metadata = Vlt1Metadata(
             originalDisplayName = originalDisplayName,
             mimeType = mimeType,
-            originalSizeBytes = source.length(),
+            originalSizeBytes = sourceSizeBytes,
             originalModifiedTimeMillis = originalModifiedTimeMillis
         )
         val metadataPlain = Vlt1MetadataCodec.encode(metadata)
@@ -369,6 +382,12 @@ class Vlt1Container(
                     } finally {
                         metadataPlain.fill(0)
                     }
+
+                    StorageCapacityPolicy.requireDirectoryCapacity(
+                        privateTempDirectory,
+                        metadata.originalSizeBytes,
+                        availableSpaceBytes
+                    )
 
                     FileOutputStream(tempPlain).use { fileOut ->
                         BufferedOutputStream(fileOut).use { out ->
