@@ -274,4 +274,30 @@ class OperationRecoveryPlannerTest {
             )
         )
     }
+
+    @Test fun requestedSourceDeletionWithVerifiedOutputAndExistingSourceRetriesOnlyDeletion() {
+        assertEquals(
+            RecoveryAction.RETRY_SOURCE_DELETION,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.SOURCE_DELETE_REQUESTED,
+                bothWithVerifiedOutput
+            )
+        )
+    }
+
+    @Test fun requestedSourceDeletionWithMissingUnverifiedOutputRequiresManualRecovery() {
+        assertEquals(
+            RecoveryAction.RECOVERY_REQUIRED,
+            OperationRecoveryPlanner.plan(
+                OperationType.LOCK,
+                OperationStatus.SOURCE_DELETE_REQUESTED,
+                RecoveryEvidence(
+                    sourceExists = false,
+                    outputExists = true,
+                    outputCryptographicallyVerified = false
+                )
+            )
+        )
+    }
 }
