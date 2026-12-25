@@ -4,6 +4,7 @@ import ir.behnamghafari.vaultix.data.VaultOperationDao
 import ir.behnamghafari.vaultix.data.VaultOperationEntity
 import ir.behnamghafari.vaultix.data.VaultOperationItemEntity
 import ir.behnamghafari.vaultix.storage.PendingMediaStoreRecovery
+import ir.behnamghafari.vaultix.storage.JournaledOutputCleanupResult
 
 /** Minimal journal seam makes the recovery orchestration independently testable. */
 interface InterruptedUnlockRecoveryJournal {
@@ -21,6 +22,7 @@ interface InterruptedUnlockRecoveryJournal {
         expectedOutputUri: String,
         now: Long
     ): Boolean
+    suspend fun finishUnjournaledOutputCleanup(operationId: String, itemId: String, now: Long): Boolean
 }
 
 class RoomInterruptedUnlockRecoveryJournal(
@@ -41,6 +43,8 @@ class RoomInterruptedUnlockRecoveryJournal(
         expectedOutputUri: String,
         now: Long
     ) = dao.finishRecoveryRequiredUnlockCleanup(operationId, itemId, expectedOutputUri, now)
+    override suspend fun finishUnjournaledOutputCleanup(operationId: String, itemId: String, now: Long) =
+        dao.finishUnjournaledOutputCleanup(operationId, itemId, now)
 }
 
 /**
@@ -69,7 +73,15 @@ class InterruptedUnlockRecovery(
             return InterruptedUnlockRecoveryResult.ITEM_NOT_RECOVERY_REQUIRED
         }
         val exactOutputUri = item.outputUri
-            ?: return InterruptedUnlockRecoveryResult.NO_JOURNALED_OUTPUT
+        if (exactOutputUri == null) {
+            val cleanup = pendingOutputRecovery.reconcileUnjournaledPendingOutput(item.id, "Documents/Vaultix/")
+            if (cleanup == JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN) {
+                return InterruptedUnlockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE
+            }
+            return if (journal.finishUnjournaledOutputCleanup(operationId, item.id, now())) {
+                InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE
+            } else InterruptedUnlockRecoveryResult.JOURNAL_CHANGED
+        }
 
         val cleanup = pendingOutputRecovery.reconcileJournaledPendingOutput(exactOutputUri)
         if (cleanup == ir.behnamghafari.vaultix.storage.JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN) {
@@ -103,7 +115,15 @@ class InterruptedUnlockRecovery(
             return InterruptedUnlockRecoveryResult.ITEM_NOT_PROCESSING
         }
         val exactOutputUri = item.outputUri
-            ?: return InterruptedUnlockRecoveryResult.NO_JOURNALED_OUTPUT
+        if (exactOutputUri == null) {
+            val cleanup = pendingOutputRecovery.reconcileUnjournaledPendingOutput(item.id, "Documents/Vaultix/")
+            if (cleanup == JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN) {
+                return InterruptedUnlockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE
+            }
+            return if (journal.finishUnjournaledOutputCleanup(operationId, item.id, now())) {
+                InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE
+            } else InterruptedUnlockRecoveryResult.JOURNAL_CHANGED
+        }
 
         val cleanup = pendingOutputRecovery.reconcileJournaledPendingOutput(exactOutputUri)
         if (cleanup == ir.behnamghafari.vaultix.storage.JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN) {

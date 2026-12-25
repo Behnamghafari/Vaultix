@@ -11,6 +11,7 @@ interface InterruptedLockRecoveryJournal {
     suspend fun getItems(operationId: String): List<VaultOperationItemEntity>
     suspend fun finishPendingLockCleanup(operationId: String, itemId: String, expectedOutputUri: String, now: Long): Boolean
     suspend fun finishRecoveryRequiredLockCleanup(operationId: String, itemId: String, expectedOutputUri: String, now: Long): Boolean
+    suspend fun finishUnjournaledOutputCleanup(operationId: String, itemId: String, now: Long): Boolean
 }
 
 class RoomInterruptedLockRecoveryJournal(private val dao: VaultOperationDao) : InterruptedLockRecoveryJournal {
@@ -20,6 +21,8 @@ class RoomInterruptedLockRecoveryJournal(private val dao: VaultOperationDao) : I
         dao.finishPendingLockCleanup(operationId, itemId, expectedOutputUri, now)
     override suspend fun finishRecoveryRequiredLockCleanup(operationId: String, itemId: String, expectedOutputUri: String, now: Long) =
         dao.finishRecoveryRequiredLockCleanup(operationId, itemId, expectedOutputUri, now)
+    override suspend fun finishUnjournaledOutputCleanup(operationId: String, itemId: String, now: Long) =
+        dao.finishUnjournaledOutputCleanup(operationId, itemId, now)
 }
 
 /**
@@ -41,7 +44,16 @@ class InterruptedLockRecovery(
         if (items.size != 1) return InterruptedLockRecoveryResult.UNSUPPORTED_ITEM_COUNT
         val item = items.single()
         if (item.status != OperationItemStatus.PROCESSING) return InterruptedLockRecoveryResult.ITEM_NOT_PROCESSING
-        val uri = item.outputUri ?: return InterruptedLockRecoveryResult.NO_JOURNALED_OUTPUT
+        val uri = item.outputUri
+        if (uri == null) {
+            val cleanup = pendingOutputRecovery.reconcileUnjournaledPendingOutput(item.id, "Documents/Vaultix/")
+            if (cleanup == JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN) {
+                return InterruptedLockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE
+            }
+            return if (journal.finishUnjournaledOutputCleanup(operationId, item.id, now())) {
+                InterruptedLockRecoveryResult.CLEANED_AND_RETRYABLE
+            } else InterruptedLockRecoveryResult.JOURNAL_CHANGED
+        }
         if (pendingOutputRecovery.reconcileJournaledPendingOutput(uri) ==
             JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN
         ) return InterruptedLockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE
@@ -62,7 +74,16 @@ class InterruptedLockRecovery(
         if (item.status != OperationItemStatus.RECOVERY_REQUIRED) {
             return InterruptedLockRecoveryResult.ITEM_NOT_RECOVERY_REQUIRED
         }
-        val uri = item.outputUri ?: return InterruptedLockRecoveryResult.NO_JOURNALED_OUTPUT
+        val uri = item.outputUri
+        if (uri == null) {
+            val cleanup = pendingOutputRecovery.reconcileUnjournaledPendingOutput(item.id, "Documents/Vaultix/")
+            if (cleanup == JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN) {
+                return InterruptedLockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE
+            }
+            return if (journal.finishUnjournaledOutputCleanup(operationId, item.id, now())) {
+                InterruptedLockRecoveryResult.CLEANED_AND_RETRYABLE
+            } else InterruptedLockRecoveryResult.JOURNAL_CHANGED
+        }
         if (pendingOutputRecovery.reconcileJournaledPendingOutput(uri) ==
             JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN
         ) return InterruptedLockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE

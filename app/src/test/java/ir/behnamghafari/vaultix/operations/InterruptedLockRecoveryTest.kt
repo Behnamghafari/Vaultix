@@ -29,6 +29,7 @@ class InterruptedLockRecoveryTest {
         )
         var pendingFinished = false
         var recoveryFinished = false
+        var unjournaledFinished = false
         var finishResult = true
 
         override suspend fun getOperation(operationId: String) = operation
@@ -49,6 +50,8 @@ class InterruptedLockRecoveryTest {
 
     private class Gateway : PendingMediaStoreGateway {
         var inspection = PendingOutputInspection.OWNED_PENDING
+        var markerInspection = ir.behnamghafari.vaultix.storage.MarkerOutputInspection.UNSAFE_OR_UNKNOWN
+        var markerUri: String? = null
         var deleted: String? = null
         override fun exists(displayName: String, relativePath: String) = false
         override fun createPending(displayName: String, mimeType: String, relativePath: String): String? = null
@@ -58,6 +61,8 @@ class InterruptedLockRecoveryTest {
         override fun isPendingOwnedBy(uri: String, packageName: String) =
             inspection == PendingOutputInspection.OWNED_PENDING
         override fun inspectPendingOutput(uri: String, packageName: String) = inspection
+        override fun inspectPendingOutputByMarker(displayName: String, relativePath: String, packageName: String) = markerInspection
+        override fun findPendingOwnedByMarker(displayName: String, relativePath: String, packageName: String) = markerUri
     }
 
     @Test
@@ -122,6 +127,33 @@ class InterruptedLockRecoveryTest {
     }
 
     @Test
+    fun unjournaledMissingMarkerMakesInterruptedEncryptionRetryable() = runBlocking {
+        val journal = Journal().apply { items = items.map { it.copy(outputUri = null) } }
+        val gateway = Gateway().apply {
+            markerInspection = ir.behnamghafari.vaultix.storage.MarkerOutputInspection.MISSING
+        }
+        val recovery = InterruptedLockRecovery(journal, PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix"))
+        assertEquals(InterruptedLockRecoveryResult.CLEANED_AND_RETRYABLE,
+            recovery.cleanupPendingOutputAndPrepareRetry("op-lock"))
+        assertTrue(journal.unjournaledFinished)
+        assertEquals(null, gateway.deleted)
+    }
+
+    @Test
+    fun unjournaledOwnedMarkerIsDeletedBeforeRetryTransition() = runBlocking {
+        val journal = Journal().apply { items = items.map { it.copy(outputUri = null) } }
+        val gateway = Gateway().apply {
+            markerInspection = ir.behnamghafari.vaultix.storage.MarkerOutputInspection.OWNED_PENDING
+            markerUri = "content://media/external/file/71"
+        }
+        val recovery = InterruptedLockRecovery(journal, PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix"))
+        assertEquals(InterruptedLockRecoveryResult.CLEANED_AND_RETRYABLE,
+            recovery.cleanupPendingOutputAndPrepareRetry("op-lock"))
+        assertEquals("content://media/external/file/71", gateway.deleted)
+        assertTrue(journal.unjournaledFinished)
+    }
+
+    @Test
     fun missingJournalUriAndUnknownProviderStateRemainBlocked() = runBlocking {
         val noUri = Journal().apply {
             items = items.map { it.copy(outputUri = null) }
@@ -129,7 +161,7 @@ class InterruptedLockRecoveryTest {
         val gateway = Gateway()
         val recovery = InterruptedLockRecovery(noUri, PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix"))
         assertEquals(
-            InterruptedLockRecoveryResult.NO_JOURNALED_OUTPUT,
+            InterruptedLockRecoveryResult.OUTPUT_NOT_CONFIRMED_SAFE_TO_DELETE,
             recovery.cleanupPendingOutputAndPrepareRetry("op-lock")
         )
         assertEquals(null, gateway.deleted)

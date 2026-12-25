@@ -151,6 +151,46 @@ class VaultOperationRecoveryDaoTest {
     }
 
     @Test
+    fun unjournaledLockCleanupMakesRetryableWithoutClearingNonexistentUri() = runBlocking {
+        insert(OperationType.LOCK, OperationStatus.ENCRYPTING, OperationItemStatus.PROCESSING, outputUri = null)
+
+        assertTrue(dao.finishUnjournaledOutputCleanup(OPERATION_ID, ITEM_ID, 110L))
+
+        val operation = dao.getOperation(OPERATION_ID)!!
+        val item = dao.getItem(ITEM_ID)!!
+        assertEquals(OperationStatus.ENCRYPTION_FAILED_RETRYABLE, operation.status)
+        assertEquals(OperationItemStatus.FAILED_RETRYABLE, item.status)
+        assertNull(item.outputUri)
+        assertEquals("INTERRUPTED_UNJOURNALED_OUTPUT_RECONCILED", operation.errorCode)
+        assertEquals("INTERRUPTED_UNJOURNALED_OUTPUT_RECONCILED", item.errorCode)
+    }
+
+    @Test
+    fun unjournaledUnlockRecoveryRequiredCleanupMakesRetryable() = runBlocking {
+        insert(OperationType.UNLOCK, OperationStatus.RECOVERY_REQUIRED, OperationItemStatus.RECOVERY_REQUIRED, outputUri = null)
+
+        assertTrue(dao.finishUnjournaledOutputCleanup(OPERATION_ID, ITEM_ID, 111L))
+
+        assertEquals(OperationStatus.DECRYPTION_FAILED_RETRYABLE, dao.getOperation(OPERATION_ID)!!.status)
+        assertEquals(OperationItemStatus.FAILED_RETRYABLE, dao.getItem(ITEM_ID)!!.status)
+        assertNull(dao.getItem(ITEM_ID)!!.outputUri)
+    }
+
+    @Test
+    fun unjournaledCleanupRejectsMismatchedStateOrAlreadyJournaledUri() = runBlocking {
+        insert(OperationType.LOCK, OperationStatus.ENCRYPTING, OperationItemStatus.RECOVERY_REQUIRED, outputUri = null)
+        assertFalse(dao.finishUnjournaledOutputCleanup(OPERATION_ID, ITEM_ID, 112L))
+        assertEquals(OperationStatus.ENCRYPTING, dao.getOperation(OPERATION_ID)!!.status)
+        assertEquals(OperationItemStatus.RECOVERY_REQUIRED, dao.getItem(ITEM_ID)!!.status)
+
+        database.clearAllTables()
+        insert(OperationType.LOCK, OperationStatus.ENCRYPTING, OperationItemStatus.PROCESSING, outputUri = OUTPUT_URI)
+        assertFalse(dao.finishUnjournaledOutputCleanup(OPERATION_ID, ITEM_ID, 113L))
+        assertEquals(OperationStatus.ENCRYPTING, dao.getOperation(OPERATION_ID)!!.status)
+        assertEquals(OUTPUT_URI, dao.getItem(ITEM_ID)!!.outputUri)
+    }
+
+    @Test
     fun concurrentCompareAndSetTransitionsAllowExactlyOneWinner() = runBlocking {
         insert(OperationType.LOCK, OperationStatus.PENDING, OperationItemStatus.PENDING, outputUri = null)
         val start = CompletableDeferred<Unit>()

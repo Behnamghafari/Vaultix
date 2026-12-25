@@ -382,6 +382,59 @@ abstract class VaultOperationDao {
     """)
     abstract suspend fun getRecoveryRequiredLockOperations(): List<VaultOperationEntity>
 
+    /**
+     * Makes an operation retryable only after marker recovery confirms the unjournaled
+     * output is absent or safely deleted. The item must still have a null output URI.
+     */
+    @Transaction
+    open suspend fun finishUnjournaledOutputCleanup(operationId: String, itemId: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (item.operationId != operationId || item.outputUri != null) return false
+
+        val expectedOperation: OperationStatus
+        val expectedItem: OperationItemStatus
+        val targetOperation: OperationStatus
+        when (operation.type) {
+            ir.behnamghafari.vaultix.operations.OperationType.LOCK -> {
+                expectedOperation = operation.status
+                expectedItem = item.status
+                if (!((expectedOperation == OperationStatus.ENCRYPTING && expectedItem == OperationItemStatus.PROCESSING) ||
+                    (expectedOperation == OperationStatus.RECOVERY_REQUIRED && expectedItem == OperationItemStatus.RECOVERY_REQUIRED))
+                ) return false
+                targetOperation = OperationStatus.ENCRYPTION_FAILED_RETRYABLE
+            }
+            ir.behnamghafari.vaultix.operations.OperationType.UNLOCK -> {
+                expectedOperation = operation.status
+                expectedItem = item.status
+                if (!((expectedOperation == OperationStatus.DECRYPTING && expectedItem == OperationItemStatus.PROCESSING) ||
+                    (expectedOperation == OperationStatus.RECOVERY_REQUIRED && expectedItem == OperationItemStatus.RECOVERY_REQUIRED))
+                ) return false
+                targetOperation = OperationStatus.DECRYPTION_FAILED_RETRYABLE
+            }
+        }
+
+        run {
+            check(compareAndSetStatus(
+                operationId, expectedOperation, targetOperation, now,
+                "INTERRUPTED_UNJOURNALED_OUTPUT_RECONCILED"
+            ) == 1) { "Unjournaled output operation state changed unexpectedly" }
+            check(markUnjournaledItemRetryable(
+                itemId, expectedItem, now, "INTERRUPTED_UNJOURNALED_OUTPUT_RECONCILED"
+            ) == 1) { "Unjournaled output item state changed unexpectedly" }
+        }
+        return true
+    }
+
+    @Query("""
+        UPDATE vault_operation_items
+        SET status = 'FAILED_RETRYABLE', updatedAtEpochMs = :now, errorCode = :errorCode
+        WHERE id = :itemId AND status = :expectedStatus AND outputUri IS NULL
+    """)
+    abstract suspend fun markUnjournaledItemRetryable(
+        itemId: String, expectedStatus: OperationItemStatus, now: Long, errorCode: String
+    ): Int
+
     @Query("SELECT * FROM vault_operations WHERE status = 'RECOVERY_REQUIRED' ORDER BY updatedAtEpochMs")
     abstract suspend fun getOperationsRequiringRecovery(): List<VaultOperationEntity>
 }

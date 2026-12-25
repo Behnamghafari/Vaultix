@@ -77,6 +77,12 @@ enum class PendingOutputInspection {
     UNKNOWN
 }
 
+enum class MarkerOutputInspection {
+    OWNED_PENDING,
+    MISSING,
+    UNSAFE_OR_UNKNOWN
+}
+
 interface PendingMediaStoreGateway {
     /**
      * Distinguishes confirmed absence from an existing unsafe row and provider/query failure.
@@ -102,6 +108,12 @@ interface PendingMediaStoreGateway {
      * Implementations must also verify OWNER_PACKAGE_NAME and IS_PENDING, and reject
      * ambiguous matches.
      */
+    fun inspectPendingOutputByMarker(
+        displayName: String,
+        relativePath: String,
+        packageName: String
+    ): MarkerOutputInspection = MarkerOutputInspection.UNSAFE_OR_UNKNOWN
+
     fun findPendingOwnedByMarker(
         displayName: String,
         relativePath: String,
@@ -165,6 +177,30 @@ class ContentResolverPendingMediaStoreGateway(
     override fun delete(uri: String): Boolean =
         contentResolver.delete(Uri.parse(uri), null, null) == 1
 
+    override fun inspectPendingOutputByMarker(displayName: String, relativePath: String, packageName: String): MarkerOutputInspection {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || packageName != this.packageName) return MarkerOutputInspection.UNSAFE_OR_UNKNOWN
+        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
+        return try {
+            val cursor = contentResolver.query(collection, projection, selection, arrayOf(displayName, relativePath), null)
+                ?: return MarkerOutputInspection.UNSAFE_OR_UNKNOWN
+            cursor.use {
+                if (!it.moveToFirst()) return MarkerOutputInspection.MISSING
+                val id = it.getColumnIndex(MediaStore.MediaColumns._ID)
+                val pending = it.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                val owner = it.getColumnIndex(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+                if (id < 0 || pending < 0 || owner < 0) {
+                    MarkerOutputInspection.UNSAFE_OR_UNKNOWN
+                } else {
+                    val ownedPending = it.getInt(pending) == 1 && it.getString(owner) == this.packageName
+                    if (it.moveToNext()) MarkerOutputInspection.UNSAFE_OR_UNKNOWN
+                    else if (ownedPending) MarkerOutputInspection.OWNED_PENDING
+                    else MarkerOutputInspection.UNSAFE_OR_UNKNOWN
+                }
+            }
+        } catch (_: SecurityException) { MarkerOutputInspection.UNSAFE_OR_UNKNOWN }
+          catch (_: RuntimeException) { MarkerOutputInspection.UNSAFE_OR_UNKNOWN }
+    }
     override fun findPendingOwnedByMarker(
         displayName: String,
         relativePath: String,

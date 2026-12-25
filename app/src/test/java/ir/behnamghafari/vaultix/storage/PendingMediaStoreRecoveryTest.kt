@@ -13,6 +13,8 @@ class PendingMediaStoreRecoveryTest {
         var deletedUri: String? = null
         var inspectedUri: String? = null
         var inspectedPackage: String? = null
+        var markerInspection = MarkerOutputInspection.UNSAFE_OR_UNKNOWN
+        var markerUri: String? = null
 
         override fun exists(displayName: String, relativePath: String) = false
         override fun createPending(displayName: String, mimeType: String, relativePath: String) = null
@@ -22,6 +24,10 @@ class PendingMediaStoreRecoveryTest {
             deletedUri = uri
             return deleteResult
         }
+        override fun inspectPendingOutput(uri: String, packageName: String) =
+            if (ownedPending) PendingOutputInspection.OWNED_PENDING else PendingOutputInspection.UNKNOWN
+        override fun inspectPendingOutputByMarker(displayName: String, relativePath: String, packageName: String) = markerInspection
+        override fun findPendingOwnedByMarker(displayName: String, relativePath: String, packageName: String) = markerUri
         override fun isPendingOwnedBy(uri: String, packageName: String): Boolean {
             inspectedUri = uri
             inspectedPackage = packageName
@@ -58,6 +64,43 @@ class PendingMediaStoreRecoveryTest {
         assertFalse(recovery.cleanupJournaledPendingOutput("not-a-uri"))
         assertFalse(recovery.cleanupJournaledPendingOutput("file:///data/output.vltx"))
         assertEquals(null, gateway.inspectedUri)
+        assertEquals(null, gateway.deletedUri)
+    }
+
+    @Test
+    fun unjournaledMarkerConfirmedMissingIsSafeToReconcile() {
+        val gateway = FakeGateway().apply { markerInspection = MarkerOutputInspection.MISSING }
+        val recovery = PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
+        assertEquals(
+            JournaledOutputCleanupResult.ALREADY_MISSING,
+            recovery.reconcileUnjournaledPendingOutput("item-1", "Documents/Vaultix/")
+        )
+        assertEquals(null, gateway.deletedUri)
+    }
+
+    @Test
+    fun unjournaledMarkerDeletesOnlyExactOwnedPendingUri() {
+        val gateway = FakeGateway().apply {
+            markerInspection = MarkerOutputInspection.OWNED_PENDING
+            markerUri = "content://media/external/file/91"
+            ownedPending = true
+        }
+        val recovery = PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
+        assertEquals(
+            JournaledOutputCleanupResult.DELETED,
+            recovery.reconcileUnjournaledPendingOutput("item-1", "Documents/Vaultix/")
+        )
+        assertEquals("content://media/external/file/91", gateway.deletedUri)
+    }
+
+    @Test
+    fun unjournaledMarkerQueryFailureOrUnsafeRowNeverDeletes() {
+        val gateway = FakeGateway().apply { markerInspection = MarkerOutputInspection.UNSAFE_OR_UNKNOWN }
+        val recovery = PendingMediaStoreRecovery(gateway, "ir.behnamghafari.vaultix")
+        assertEquals(
+            JournaledOutputCleanupResult.UNSAFE_OR_UNKNOWN,
+            recovery.reconcileUnjournaledPendingOutput("item-1", "Documents/Vaultix/")
+        )
         assertEquals(null, gateway.deletedUri)
     }
 
