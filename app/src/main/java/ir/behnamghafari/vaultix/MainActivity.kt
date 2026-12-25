@@ -1,6 +1,7 @@
 package ir.behnamghafari.vaultix
 
 import android.content.Intent
+import android.provider.OpenableColumns
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -55,6 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.behnamghafari.vaultix.crypto.Vlt1PasswordPolicy
 import ir.behnamghafari.vaultix.data.VaultixDatabase
+import ir.behnamghafari.vaultix.data.BatchQueueEntity
+import ir.behnamghafari.vaultix.data.BatchQueueItemEntity
+import ir.behnamghafari.vaultix.data.BatchQueueItemStatus
+import ir.behnamghafari.vaultix.data.BatchQueueStatus
+import ir.behnamghafari.vaultix.data.BatchQueueType
 import ir.behnamghafari.vaultix.data.VaultOperationWithItems
 import ir.behnamghafari.vaultix.operations.EncryptedOperationResult
 import ir.behnamghafari.vaultix.operations.DecryptedOperationResult
@@ -67,6 +73,7 @@ import ir.behnamghafari.vaultix.storage.PersistedUriGrantPolicy
 import ir.behnamghafari.vaultix.storage.PrivateTempRecovery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 private val VaultNavy = Color(0xFF071426)
 private val VaultPanel = Color(0xFF10243D)
@@ -100,11 +107,11 @@ class MainActivity : ComponentActivity() {
 private fun VaultixHome() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val coordinator = remember(context) {
-        VaultOperationCoordinator(
-            context = context,
-            dao = VaultixDatabase.getInstance(context).vaultOperationDao()
-        )
+    val database = remember(context) { VaultixDatabase.getInstance(context) }
+    val operationDao = remember(database) { database.vaultOperationDao() }
+    val batchQueueDao = remember(database) { database.batchQueueDao() }
+    val coordinator = remember(context, operationDao) {
+        VaultOperationCoordinator(context = context, dao = operationDao)
     }
 
     var selectedForEncryption by remember { mutableStateOf<List<SelectedDocument>>(emptyList()) }
@@ -236,6 +243,63 @@ private fun VaultixHome() {
         }
     }
 
+    fun sourceDisplayName(uri: Uri, index: Int): String {
+        val name = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else null
+            }
+        }.getOrNull()
+        return name?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
+            ?: "File ${index + 1}"
+    }
+
+    fun hasPersistedReadGrant(uri: Uri): Boolean {
+        val grants = runCatching {
+            context.contentResolver.persistedUriPermissions.asSequence()
+                .filter { it.isReadPermission }.map { it.uri.toString() }.toSet()
+        }.getOrDefault(emptySet())
+        return PersistedUriGrantPolicy.isReadGrantPersisted(uri.toString(), grants)
+    }
+
+    suspend fun createBatch(selected: List<SelectedDocument>, type: BatchQueueType): List<BatchQueueItemEntity> {
+        val now = System.currentTimeMillis()
+        val batchId = UUID.randomUUID().toString()
+        val items = selected.mapIndexed { index, document ->
+            val persisted = hasPersistedReadGrant(document.uri)
+            BatchQueueItemEntity(
+                id = UUID.randomUUID().toString(),
+                batchId = batchId,
+                position = index,
+                sourceUri = document.uri.toString(),
+                displayName = sourceDisplayName(document.uri, index),
+                persistedReadPermission = persisted,
+                status = if (persisted) BatchQueueItemStatus.QUEUED else BatchQueueItemStatus.NEEDS_PERMISSION,
+                operationId = UUID.randomUUID().toString(),
+                operationItemId = UUID.randomUUID().toString(),
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now,
+                errorCode = if (persisted) null else "PERSISTED_READ_PERMISSION_MISSING"
+            )
+        }
+        batchQueueDao.insertBatchWithItems(
+            BatchQueueEntity(batchId, type, BatchQueueStatus.READY, now, now), items
+        )
+        check(batchQueueDao.compareAndSetBatchStatus(
+            batchId, BatchQueueStatus.READY, BatchQueueStatus.RUNNING, System.currentTimeMillis()
+        ) == 1) { "The saved batch could not be started." }
+        return items
+    }
+
+    suspend fun finishBatch(batchId: String, hasErrors: Boolean) {
+        batchQueueDao.compareAndSetBatchStatus(
+            batchId, BatchQueueStatus.RUNNING,
+            if (hasErrors) BatchQueueStatus.COMPLETED_WITH_ERRORS else BatchQueueStatus.COMPLETED,
+            System.currentTimeMillis()
+        )
+    }
+
     fun startEncryption() {
         val selected = selectedForEncryption.toList().takeIf { it.isNotEmpty() } ?: return
         val assessment = Vlt1PasswordPolicy.assess(password)
@@ -255,22 +319,57 @@ private fun VaultixHome() {
         scope.launch {
             val failures = mutableListOf<String>()
             var succeeded = 0
+            var durableBatchId: String? = null
             try {
-                selected.forEachIndexed { index, document ->
+                val queueItems = createBatch(selected, BatchQueueType.LOCK)
+                durableBatchId = queueItems.first().batchId
+                queueItems.forEachIndexed { index, queueItem ->
+                    val document = selected[index]
                     batchProgress = (index + 1) to selected.size
+                    if (!hasPersistedReadGrant(document.uri)) {
+                        batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.QUEUED,
+                            BatchQueueItemStatus.NEEDS_PERMISSION, System.currentTimeMillis(),
+                            "PERSISTED_READ_PERMISSION_MISSING")
+                        failures += queueItem.displayName + ": persistent read permission is unavailable."
+                        return@forEachIndexed
+                    }
+                    if (batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.QUEUED,
+                        BatchQueueItemStatus.PROCESSING, System.currentTimeMillis()) != 1) {
+                        failures += queueItem.displayName + ": queue state changed unexpectedly."
+                        return@forEachIndexed
+                    }
                     val itemPassword = passwordBytes.copyOf()
                     try {
-                        completedResult = coordinator.encryptSelectedDocument(sourceUri = document.uri, passwordUtf8 = itemPassword)
+                        completedResult = coordinator.encryptSelectedDocument(
+                            sourceUri = document.uri, passwordUtf8 = itemPassword,
+                            operationIdOverride = queueItem.operationId,
+                            operationItemIdOverride = queueItem.operationItemId
+                        )
+                        check(batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.PROCESSING,
+                            BatchQueueItemStatus.COMPLETED, System.currentTimeMillis()) == 1)
                         succeeded++
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        failures += (document.uri.lastPathSegment ?: ("File " + (index + 1))) + ": " + (failure.message ?: "Encryption failed")
+                        val journalStatus = operationDao.getOperation(queueItem.operationId!!)?.status
+                        val target = if (journalStatus == OperationStatus.RECOVERY_REQUIRED)
+                            BatchQueueItemStatus.NEEDS_REVIEW else BatchQueueItemStatus.FAILED
+                        batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.PROCESSING,
+                            target, System.currentTimeMillis(), failure.javaClass.simpleName)
+                        failures += queueItem.displayName + ": " + (failure.message ?: "Encryption failed")
                     } finally { itemPassword.fill(0) }
                 }
                 batchFailures = failures
                 batchStatus = "Encryption finished: " + succeeded + " of " + selected.size + " files completed."
                 if (failures.isNotEmpty()) operationError = failures.size.toString() + " file(s) could not be encrypted. Other files continued independently."
+                durableBatchId?.let { finishBatch(it, failures.isNotEmpty()) }
+            } catch (cancelled: CancellationException) {
+                durableBatchId?.let { batchQueueDao.compareAndSetBatchStatus(it, BatchQueueStatus.RUNNING,
+                    BatchQueueStatus.PAUSED_NEEDS_PASSWORD, System.currentTimeMillis()) }
+                throw cancelled
+            } catch (failure: Exception) {
+                operationError = failure.message ?: "The durable encryption queue could not be created."
+                durableBatchId?.let { finishBatch(it, true) }
             } finally {
                 passwordBytes.fill(0)
                 isEncrypting = false
@@ -298,22 +397,57 @@ private fun VaultixHome() {
         scope.launch {
             val failures = mutableListOf<String>()
             var succeeded = 0
+            var durableBatchId: String? = null
             try {
-                selected.forEachIndexed { index, document ->
+                val queueItems = createBatch(selected, BatchQueueType.UNLOCK)
+                durableBatchId = queueItems.first().batchId
+                queueItems.forEachIndexed { index, queueItem ->
+                    val document = selected[index]
                     batchProgress = (index + 1) to selected.size
+                    if (!hasPersistedReadGrant(document.uri)) {
+                        batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.QUEUED,
+                            BatchQueueItemStatus.NEEDS_PERMISSION, System.currentTimeMillis(),
+                            "PERSISTED_READ_PERMISSION_MISSING")
+                        failures += queueItem.displayName + ": persistent read permission is unavailable."
+                        return@forEachIndexed
+                    }
+                    if (batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.QUEUED,
+                        BatchQueueItemStatus.PROCESSING, System.currentTimeMillis()) != 1) {
+                        failures += queueItem.displayName + ": queue state changed unexpectedly."
+                        return@forEachIndexed
+                    }
                     val itemPassword = passwordBytes.copyOf()
                     try {
-                        decryptedResult = coordinator.decryptSelectedDocument(sourceUri = document.uri, passwordUtf8 = itemPassword)
+                        decryptedResult = coordinator.decryptSelectedDocument(
+                            sourceUri = document.uri, passwordUtf8 = itemPassword,
+                            operationIdOverride = queueItem.operationId,
+                            operationItemIdOverride = queueItem.operationItemId
+                        )
+                        check(batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.PROCESSING,
+                            BatchQueueItemStatus.COMPLETED, System.currentTimeMillis()) == 1)
                         succeeded++
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        failures += (document.uri.lastPathSegment ?: ("File " + (index + 1))) + ": " + (failure.message ?: "Decryption failed")
+                        val journalStatus = operationDao.getOperation(queueItem.operationId!!)?.status
+                        val target = if (journalStatus == OperationStatus.RECOVERY_REQUIRED)
+                            BatchQueueItemStatus.NEEDS_REVIEW else BatchQueueItemStatus.FAILED
+                        batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.PROCESSING,
+                            target, System.currentTimeMillis(), failure.javaClass.simpleName)
+                        failures += queueItem.displayName + ": " + (failure.message ?: "Decryption failed")
                     } finally { itemPassword.fill(0) }
                 }
                 batchFailures = failures
                 batchStatus = "Decryption finished: " + succeeded + " of " + selected.size + " files completed."
                 if (failures.isNotEmpty()) operationError = failures.size.toString() + " file(s) could not be restored. Other files continued independently."
+                durableBatchId?.let { finishBatch(it, failures.isNotEmpty()) }
+            } catch (cancelled: CancellationException) {
+                durableBatchId?.let { batchQueueDao.compareAndSetBatchStatus(it, BatchQueueStatus.RUNNING,
+                    BatchQueueStatus.PAUSED_NEEDS_PASSWORD, System.currentTimeMillis()) }
+                throw cancelled
+            } catch (failure: Exception) {
+                operationError = failure.message ?: "The durable decryption queue could not be created."
+                durableBatchId?.let { finishBatch(it, true) }
             } finally {
                 passwordBytes.fill(0)
                 isDecrypting = false
