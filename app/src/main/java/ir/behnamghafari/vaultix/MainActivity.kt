@@ -63,6 +63,7 @@ import ir.behnamghafari.vaultix.operations.InterruptedUnlockRecoveryResult
 import ir.behnamghafari.vaultix.operations.InterruptedLockRecoveryResult
 import ir.behnamghafari.vaultix.operations.OperationStatus
 import ir.behnamghafari.vaultix.operations.OperationType
+import ir.behnamghafari.vaultix.storage.PrivateTempRecovery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -148,6 +149,7 @@ private fun VaultixHome() {
 
     LaunchedEffect(coordinator) {
         runCatching {
+            val tempCleanup = PrivateTempRecovery(context.filesDir).cleanupStaleFiles()
             val unlockOutcomes = coordinator.recoverInterruptedUnlocks()
             val lockOutcomes = coordinator.recoverInterruptedLocks()
             val recoveredUnlocks = unlockOutcomes.count {
@@ -159,14 +161,25 @@ private fun VaultixHome() {
             val total = unlockOutcomes.size + lockOutcomes.size
             val recovered = recoveredUnlocks + recoveredLocks
             val attention = total - recovered
-            when {
-                total == 0 -> null
-                attention > 0 -> "An interrupted operation needs review. No visible or unverified file was deleted."
-                else -> "$recovered interrupted temporary output(s) were safely cleaned. You can retry the operation."
-            }?.let { it to (attention == 0) }
+            val messages = buildList {
+                if (tempCleanup.deletedFiles > 0) {
+                    add("${tempCleanup.deletedFiles} stale private temporary file(s) were removed.")
+                }
+                if (tempCleanup.hasFailures) {
+                    add("Some private temporary files could not be inspected or removed.")
+                }
+                if (attention > 0) {
+                    add("An interrupted operation needs review. No visible or unverified file was deleted.")
+                } else if (recovered > 0) {
+                    add("$recovered interrupted output(s) were safely cleaned. You can retry the operation.")
+                }
+            }
+            messages.takeIf { it.isNotEmpty() }?.joinToString(" ")?.let {
+                it to (attention == 0 && !tempCleanup.hasFailures)
+            }
         }.onSuccess { recoveryNotice = it }
             .onFailure {
-                recoveryNotice = "Recovery could not be completed. Existing files were left untouched." to false
+                recoveryNotice = "Startup cleanup or recovery could not be completed. Existing files were left untouched." to false
             }
     }
 
