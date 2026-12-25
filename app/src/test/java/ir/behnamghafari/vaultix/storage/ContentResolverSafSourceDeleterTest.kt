@@ -85,6 +85,41 @@ class ContentResolverSafSourceDeleterTest {
         assertFalse(called)
     }
 
+
+    @Test fun doesNotInvokeProviderWhenReadGrantIsMissing() {
+        var called = false
+        val deleter = ContentResolverSafSourceDeleter(
+            resolver,
+            StorageAccess { snapshot(read = false) }
+        ) { _, _ -> called = true; true }
+
+        assertEquals(SafSourceDeletionResult.NOT_ELIGIBLE, deleter.deleteExactDocument(uri))
+        assertFalse(called)
+    }
+
+    @Test fun doesNotInvokeProviderForDirectoriesOrUnknownMimeClassification() {
+        var called = false
+        val directoryDeleter = ContentResolverSafSourceDeleter(
+            resolver,
+            StorageAccess { snapshot(directory = true) }
+        ) { _, _ -> called = true; true }
+        assertEquals(
+            SafSourceDeletionResult.NOT_ELIGIBLE,
+            directoryDeleter.deleteExactDocument(uri)
+        )
+        assertFalse(called)
+
+        val unknownDeleter = ContentResolverSafSourceDeleter(
+            resolver,
+            StorageAccess { snapshot(directory = null) }
+        ) { _, _ -> called = true; true }
+        assertEquals(
+            SafSourceDeletionResult.NOT_ELIGIBLE,
+            unknownDeleter.deleteExactDocument(uri)
+        )
+        assertFalse(called)
+    }
+
     @Test fun providerRejectionIsNotReportedAsDeletion() {
         val deleter = ContentResolverSafSourceDeleter(
             resolver,
