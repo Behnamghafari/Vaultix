@@ -203,11 +203,15 @@ class Vlt1Container(
             originalModifiedTimeMillis = originalModifiedTimeMillis
         )
         val metadataPlain = Vlt1MetadataCodec.encode(metadata)
-        val key = keyDeriver.derive(
-            passwordUtf8, header.salt, header.memoryKiB, header.iterations, header.parallelism
-        )
+        var keyForCleanup: ByteArray? = null
         var metadataCipherForCleanup: ByteArray? = null
         try {
+            // Derive inside the protected region so metadata is wiped even if
+            // the memory-hard KDF fails or cannot allocate its working buffers.
+            val key = keyDeriver.derive(
+                passwordUtf8, header.salt, header.memoryKiB, header.iterations, header.parallelism
+            )
+            keyForCleanup = key
             val fixedHeader = header.encode()
             val metadataLength = metadataPlain.size + Vlt1AesGcm.TAG_SIZE_BYTES
             val metadataCipher = Vlt1AesGcm.encrypt(
@@ -287,7 +291,7 @@ class Vlt1Container(
             tempOutput.delete()
             throw failure
         } finally {
-            key.fill(0)
+            keyForCleanup?.fill(0)
             metadataPlain.fill(0)
             metadataCipherForCleanup?.fill(0)
         }
