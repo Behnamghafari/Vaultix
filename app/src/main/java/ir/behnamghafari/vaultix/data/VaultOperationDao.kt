@@ -59,6 +59,15 @@ abstract class VaultOperationDao {
     @Query("SELECT * FROM vault_operations WHERE status != 'COMPLETED' ORDER BY createdAtEpochMs")
     abstract fun observeIncompleteOperations(): Flow<List<VaultOperationEntity>>
 
+    /** All completed encryption operations, used to populate the private in-app vault. */
+    @Transaction
+    @Query("""
+        SELECT * FROM vault_operations
+        WHERE type = 'LOCK' AND status = 'COMPLETED'
+        ORDER BY createdAtEpochMs DESC
+    """)
+    abstract fun observeCompletedLockOperations(): Flow<List<VaultOperationWithItems>>
+
     @Query("SELECT * FROM vault_operation_items WHERE operationId = :operationId ORDER BY createdAtEpochMs, id")
     abstract fun observeItems(operationId: String): Flow<List<VaultOperationItemEntity>>
 
