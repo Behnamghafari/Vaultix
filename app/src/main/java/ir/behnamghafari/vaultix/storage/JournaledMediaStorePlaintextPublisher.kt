@@ -64,7 +64,7 @@ class JournaledMediaStorePlaintextPublisher(
             try {
                 check(
                     actual.sizeBytes == expectedSize &&
-                        java.security.MessageDigest.isEqual(expectedDigest, actual.digest)
+                        java.security.MessageDigest.isEqual(expectedDigest ?: throw IllegalStateException("Expected digest was not created"), actual.digest)
                 ) {
                     "Stored restored output did not match the verified plaintext"
                 }

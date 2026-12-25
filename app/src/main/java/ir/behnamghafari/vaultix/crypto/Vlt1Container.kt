@@ -281,14 +281,17 @@ class Vlt1Container(
                 require(verified.metadata == metadata) { "Read-back metadata mismatch" }
                 require(verified.file.length() == totalBytes) { "Read-back size mismatch" }
                 val sourceDigest = digest.digest()
-                val verifiedDigest = Vlt1Sha256.compute(verified.file).digest
                 try {
-                    require(MessageDigest.isEqual(sourceDigest, verifiedDigest)) {
-                        "Read-back content mismatch"
+                    val verifiedDigest = Vlt1Sha256.compute(verified.file).digest
+                    try {
+                        require(MessageDigest.isEqual(sourceDigest, verifiedDigest)) {
+                            "Read-back content mismatch"
+                        }
+                    } finally {
+                        verifiedDigest.fill(0)
                     }
                 } finally {
                     sourceDigest.fill(0)
-                    verifiedDigest.fill(0)
                 }
             } finally {
                 verified.close()
