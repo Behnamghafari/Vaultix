@@ -37,12 +37,12 @@ data class EncryptedOperationResult(
 )
 
 /**
- * Coordinates one non-destructive SAF-to-MediaStore encryption operation.
+ * Coordinates a non-destructive SAF-to-private-vault encryption operation.
  *
- * The source is copied into private storage, encrypted and read-back authenticated,
- * then published through a journaled pending MediaStore row. Source deletion remains
- * disabled by default until real-device provider validation is complete. When explicitly
- * enabled, deletion is gated by the verified-output journal and exact SAF preflight.
+ * The source is copied into private staging, encrypted and authenticated, then atomically
+ * published inside the app's private files directory through a journaled FileProvider URI.
+ * Decrypted plaintext is still published to shared storage. Source deletion remains disabled
+ * by default until real-device provider validation is complete.
  */
 class VaultOperationCoordinator(
     context: Context,

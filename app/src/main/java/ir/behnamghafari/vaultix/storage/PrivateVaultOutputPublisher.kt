@@ -100,7 +100,9 @@ class PrivateVaultOutputPublisher(
         val extension = if (dot > 0) displayName.substring(dot) else ""
         for (index in 1..9999) {
             val suffix = " ($index)"
-            val candidate = base.take(255 - suffix.length - extension.length) + suffix + extension
+            val baseLimit = 255 - suffix.length - extension.length
+            require(baseLimit > 0) { "Encrypted file extension is too long" }
+            val candidate = base.take(baseLimit) + suffix + extension
             if (!File(root, candidate).exists()) return candidate
         }
         throw IllegalStateException("Unable to find an available private vault file name")

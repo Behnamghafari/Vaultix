@@ -43,7 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,8 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import ir.behnamghafari.vaultix.crypto.Vlt1PasswordPolicy
 import ir.behnamghafari.vaultix.data.VaultixDatabase
@@ -100,6 +100,40 @@ private val VaultMuted = Color(0xFF91A4BA)
 
 private data class SelectedDocument(val uri: Uri, val persistedReadPermission: Boolean, val persistedWritePermission: Boolean)
 
+private enum class VaultixTab(val label: String, val symbol: String) {
+    HOME("خانه", "⌂"),
+    VAULT("گاوصندوق", "▣"),
+    OPERATIONS("عملیات", "◷"),
+    HISTORY("پیشینه", "≡")
+}
+
+private data class VaultFileEntry(
+    val uri: Uri,
+    val displayName: String,
+    val sizeBytes: Long,
+    val createdAtEpochMs: Long
+)
+
+private fun privateVaultFile(context: Context, uri: Uri): java.io.File? {
+    if (uri.scheme != "content" ||
+        uri.authority != "${context.packageName}.files" ||
+        uri.pathSegments.size != 2 ||
+        uri.pathSegments[0] != "vault"
+    ) return null
+    val name = uri.lastPathSegment ?: return null
+    if (name.isBlank() || name == "." || name == ".." ||
+        !name.endsWith(".vltx", ignoreCase = true) ||
+        name.any { it == '/' || it == '\\' || it.isISOControl() }
+    ) return null
+    return runCatching {
+        val root = java.io.File(context.filesDir, "vaultix/vault").canonicalFile
+        val file = java.io.File(root, name).canonicalFile
+        if (file.parentFile != root || !file.isFile ||
+            java.nio.file.Files.isSymbolicLink(file.toPath())
+        ) null else file
+    }.getOrNull()
+}
+
 private fun launchOutputShare(
     context: Context,
     outputUri: String,
@@ -112,7 +146,7 @@ private fun launchOutputShare(
         displayName = displayName,
         mimeType = mimeType
     )
-    context.startActivity(Intent.createChooser(sendIntent, "Share $displayName"))
+    context.startActivity(Intent.createChooser(sendIntent, "اشتراک‌گذاری $displayName"))
 }
 
 class MainActivity : ComponentActivity() {
@@ -175,10 +209,27 @@ private fun VaultixHome() {
     var resumeBatchId by remember { mutableStateOf<String?>(null) }
     var permissionItemId by remember { mutableStateOf<String?>(null) }
     val homeScrollState = rememberScrollState()
+    var selectedTab by remember { mutableStateOf(VaultixTab.HOME) }
 
     val recentOperations by remember(coordinator) {
         VaultixDatabase.getInstance(context).vaultOperationDao().observeRecentOperations()
     }.collectAsState(initial = emptyList())
+
+    val completedLockOperations by remember(operationDao) {
+        operationDao.observeCompletedLockOperations()
+    }.collectAsState(initial = emptyList())
+
+    val vaultFiles = remember(completedLockOperations, context) {
+        completedLockOperations.flatMap { entry ->
+            entry.items.mapNotNull { item ->
+                if (item.status != OperationItemStatus.COMPLETED) return@mapNotNull null
+                val uri = item.outputUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    ?: return@mapNotNull null
+                val file = privateVaultFile(context, uri) ?: return@mapNotNull null
+                VaultFileEntry(uri, file.name, file.length(), entry.operation.createdAtEpochMs)
+            }
+        }
+    }
 
     // Keep interrupted and permission-blocked batches visible after process restart.
     val openBatches by remember(batchQueueDao) {
@@ -225,21 +276,21 @@ private fun VaultixHome() {
             val attention = total - recovered + sourceDeletionNeedsPassword.size
             val messages = buildList {
                 if (tempCleanup.deletedFiles > 0) {
-                    add("${tempCleanup.deletedFiles} stale private temporary file(s) were removed.")
+                    add("${tempCleanup.deletedFiles} فایل موقت قدیمی پاک‌سازی شد.")
                 }
                 if (tempCleanup.hasFailures) {
-                    add("Some private temporary files could not be inspected or removed.")
+                    add("برخی فایل‌های موقت خصوصی بررسی یا پاک‌سازی نشدند.")
                 }
                 if (queueRecovery.reviewItems > 0 || queueRecovery.permissionItems > 0) {
-                    add("${queueRecovery.reviewItems} queued file(s) need review and ${queueRecovery.permissionItems} need renewed access.")
+                    add("${queueRecovery.reviewItems} فایل در صف نیازمند بررسی و ${queueRecovery.permissionItems} فایل نیازمند دسترسی دوباره است.")
                 }
                 if (sourceDeletionNeedsPassword.isNotEmpty()) {
-                    add("${sourceDeletionNeedsPassword.size} source-deletion operation(s) need your password in History to verify the encrypted output. No file is deleted automatically during startup.")
+                    add("${sourceDeletionNeedsPassword.size} عملیات حذف فایل اصلی به گذرواژه شما نیاز دارد. برای بررسی خروجی رمزگذاری‌شده به بخش «پیشینه» بروید. هنگام شروع برنامه هیچ فایلی خودکار حذف نمی‌شود.")
                 }
                 if (attention > 0) {
-                    add("An interrupted operation needs review. No visible or unverified file was deleted.")
+                    add("یک عملیات نیمه‌تمام نیاز به بررسی دارد. هیچ فایل قابل‌مشاهده یا تأییدنشده‌ای حذف نشده است.")
                 } else if (recovered > 0) {
-                    add("$recovered interrupted output(s) were safely cleaned. You can retry the operation.")
+                    add("$recovered خروجی نیمه‌تمام با ایمنی پاک‌سازی شد. می‌توانید عملیات را دوباره انجام دهید.")
                 }
             }
             messages.takeIf { it.isNotEmpty() }?.joinToString(" ")?.let {
@@ -248,7 +299,7 @@ private fun VaultixHome() {
         }.onSuccess { recoveryNotice = it }
             .onFailure {
                 if (it is CancellationException) throw it
-                recoveryNotice = "Startup cleanup or recovery could not be completed. Existing files were left untouched." to false
+                recoveryNotice = "پاک‌سازی یا بازیابی هنگام شروع کامل نشد. فایل‌های موجود دست‌نخورده باقی ماندند." to false
             }
     }
 
@@ -308,15 +359,15 @@ private fun VaultixHome() {
             scope.launch {
                 val queuedItem = batchQueueDao.getItem(itemId)
                 when {
-                    queuedItem == null -> operationError = "The saved queue item no longer exists."
+                    queuedItem == null -> operationError = "مورد ذخیره‌شده در صف دیگر وجود ندارد."
                     uri.toString() != queuedItem.sourceUri ->
-                        operationError = "Select the exact same original document. A different file cannot replace a saved queue source."
+                        operationError = "همان فایل اصلی را دوباره انتخاب کنید. فایل دیگری نمی‌تواند جایگزین فایل ذخیره‌شده در صف شود."
                     else -> {
                         // Do not retain a grant for an unrelated file selected by mistake.
                         val selected = retainReadPermission(uri)
                         when {
                             selected?.persistedReadPermission != true ->
-                                operationError = "Android did not grant persistent read access. The queue item remains unchanged."
+                                operationError = "اندروید دسترسی پایدار خواندن را نداد. مورد صف تغییری نکرد."
                             batchQueueDao.restoreReadGrantForExactSource(
                                 itemId = itemId,
                                 selectedSourceUri = uri.toString(),
@@ -324,9 +375,9 @@ private fun VaultixHome() {
                                 now = System.currentTimeMillis()
                             ) -> {
                                 operationError = null
-                                recoveryNotice = "Read access was restored for ${queuedItem.displayName}. The saved file queue is ready for password re-entry when all items are eligible." to true
+                                recoveryNotice = "دسترسی خواندن برای «${queuedItem.displayName}» بازیابی شد. پس از آماده‌شدن همه فایل‌ها می‌توانید گذرواژه را دوباره وارد کنید." to true
                             }
-                            else -> operationError = "The queue item changed before access could be restored. No source was replaced."
+                            else -> operationError = "مورد صف پیش از بازیابی دسترسی تغییر کرده است. هیچ فایل مبدأیی جایگزین نشد."
                         }
                     }
                 }
@@ -343,10 +394,11 @@ private fun VaultixHome() {
         }.getOrNull()
         return name?.takeIf { it.isNotBlank() }
             ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
-            ?: "File ${index + 1}"
+            ?: "فایل ${index + 1}"
     }
 
     fun hasPersistedReadGrant(uri: Uri): Boolean {
+        if (privateVaultFile(context, uri) != null) return true
         val grants = runCatching {
             context.contentResolver.persistedUriPermissions.asSequence()
                 .filter { it.isReadPermission }.map { it.uri.toString() }.toSet()
@@ -389,7 +441,7 @@ private fun VaultixHome() {
         )
         check(batchQueueDao.compareAndSetBatchStatus(
             batchId, BatchQueueStatus.READY, BatchQueueStatus.RUNNING, System.currentTimeMillis()
-        ) == 1) { "The saved batch could not be started." }
+        ) == 1) { "شروع دسته ذخیره‌شده ممکن نشد." }
         return items
     }
 
@@ -418,11 +470,11 @@ private fun VaultixHome() {
 
     suspend fun runResumedBatch(batchId: String, expectedType: BatchQueueType, passwordBytes: ByteArray) {
         try {
-            val saved = batchQueueDao.getBatchWithItems(batchId) ?: error("The saved batch no longer exists.")
-            check(saved.batch.type == expectedType) { "The saved batch type does not match." }
-            check(saved.batch.status == BatchQueueStatus.PAUSED_NEEDS_PASSWORD) { "This batch is not in a resumable state." }
+            val saved = batchQueueDao.getBatchWithItems(batchId) ?: error("دسته ذخیره‌شده دیگر وجود ندارد.")
+            check(saved.batch.type == expectedType) { "نوع دسته ذخیره‌شده مطابقت ندارد." }
+            check(saved.batch.status == BatchQueueStatus.PAUSED_NEEDS_PASSWORD) { "این دسته در وضعیت قابل ادامه نیست." }
             check(BatchQueueResumePolicy.canResume(saved.batch.status, saved.items)) {
-                "This batch contains files that need access or manual review. It cannot be resumed automatically."
+                "این دسته فایل‌هایی دارد که به دسترسی دوباره یا بررسی دستی نیاز دارند؛ ادامه خودکار ممکن نیست."
             }
             val pending = saved.items.filter { it.status == BatchQueueItemStatus.QUEUED }
             val inaccessible = pending.filter { !hasPersistedReadGrant(Uri.parse(it.sourceUri)) }
@@ -432,18 +484,18 @@ private fun VaultixHome() {
             }
             if (inaccessible.isNotEmpty()) {
                 batchQueueDao.compareAndSetBatchStatus(batchId, BatchQueueStatus.PAUSED_NEEDS_PASSWORD, BatchQueueStatus.NEEDS_ATTENTION, System.currentTimeMillis())
-                operationError = "Some saved files no longer have read access. Grant access again before continuing."
+                operationError = "دسترسی خواندن برخی فایل‌ها از بین رفته است. پیش از ادامه، دوباره دسترسی بدهید."
                 return
             }
             check(batchQueueDao.compareAndSetBatchStatus(batchId, BatchQueueStatus.PAUSED_NEEDS_PASSWORD, BatchQueueStatus.RUNNING, System.currentTimeMillis()) == 1) {
-                "The saved batch was claimed by another operation."
+                "این دسته توسط عملیات دیگری در حال اجراست."
             }
             val failures = mutableListOf<String>()
             var succeeded = saved.items.count { it.status == BatchQueueItemStatus.COMPLETED }
             pending.forEachIndexed { index, item ->
                 batchProgress = (saved.items.size - pending.size + index + 1) to saved.items.size
                 if (batchQueueDao.compareAndSetItemStatus(item.id, BatchQueueItemStatus.QUEUED, BatchQueueItemStatus.PROCESSING, System.currentTimeMillis()) != 1) {
-                    failures += item.displayName + ": queue state changed unexpectedly."
+                    failures += item.displayName + ": وضعیت صف به‌طور غیرمنتظره تغییر کرد."
                     return@forEachIndexed
                 }
                 val itemPassword = passwordBytes.copyOf()
@@ -462,18 +514,18 @@ private fun VaultixHome() {
                     val journalStatus = operationDao.getOperation(item.operationId!!)?.status
                     val target = if (journalStatus == OperationStatus.RECOVERY_REQUIRED) BatchQueueItemStatus.NEEDS_REVIEW else BatchQueueItemStatus.FAILED
                     batchQueueDao.compareAndSetItemStatus(item.id, BatchQueueItemStatus.PROCESSING, target, System.currentTimeMillis(), failure.javaClass.simpleName)
-                    failures += item.displayName + ": " + (failure.message ?: "Operation failed")
+                    failures += item.displayName + ": " + ("عملیات کامل نشد. فایل اصلی دست‌نخورده باقی مانده است؛ فضای خالی و دسترسی فایل را بررسی کنید.")
                 } finally { itemPassword.fill(0) }
             }
             batchFailures = failures
-            batchStatus = "Saved batch finished: " + succeeded + " of " + saved.items.size + " files completed."
-            if (failures.isNotEmpty()) operationError = failures.size.toString() + " file(s) could not be processed."
+            batchStatus = "پایان دسته: " + succeeded + " از " + saved.items.size + " فایل با موفقیت انجام شد."
+            if (failures.isNotEmpty()) operationError = failures.size.toString() + " فایل پردازش نشد."
             finishBatch(batchId, failures.isNotEmpty())
         } catch (cancelled: CancellationException) {
             batchQueueDao.compareAndSetBatchStatus(batchId, BatchQueueStatus.RUNNING, BatchQueueStatus.PAUSED_NEEDS_PASSWORD, System.currentTimeMillis())
             throw cancelled
         } catch (failure: Exception) {
-            operationError = failure.message ?: "The saved batch could not be resumed safely."
+            operationError = "عملیات کامل نشد. فایل اصلی دست‌نخورده باقی مانده است؛ فضای خالی و دسترسی فایل را بررسی کنید."
             batchQueueDao.compareAndSetBatchStatus(batchId, BatchQueueStatus.RUNNING, BatchQueueStatus.NEEDS_ATTENTION, System.currentTimeMillis())
         } finally {
             passwordBytes.fill(0)
@@ -489,7 +541,8 @@ private fun VaultixHome() {
             if (!assessment.isValid || password != confirmPassword || isEncrypting || isDecrypting) return
             val bytes = password.toByteArray(Charsets.UTF_8)
             password = ""; confirmPassword = ""; showEncryptionDialog = false
-            isEncrypting = true; operationError = null
+            selectedTab = VaultixTab.OPERATIONS
+        isEncrypting = true; operationError = null
             scope.launch { runResumedBatch(pendingResume, BatchQueueType.LOCK, bytes) }
             return
         }
@@ -522,12 +575,12 @@ private fun VaultixHome() {
                         batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.QUEUED,
                             BatchQueueItemStatus.NEEDS_PERMISSION, System.currentTimeMillis(),
                             "PERSISTED_READ_PERMISSION_MISSING")
-                        failures += queueItem.displayName + ": persistent read permission is unavailable."
+                        failures += queueItem.displayName + ": دسترسی پایدار خواندن در دسترس نیست."
                         return@forEachIndexed
                     }
                     if (batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.QUEUED,
                         BatchQueueItemStatus.PROCESSING, System.currentTimeMillis()) != 1) {
-                        failures += queueItem.displayName + ": queue state changed unexpectedly."
+                        failures += queueItem.displayName + ": وضعیت صف به‌طور غیرمنتظره تغییر کرد."
                         return@forEachIndexed
                     }
                     val itemPassword = passwordBytes.copyOf()
@@ -548,19 +601,19 @@ private fun VaultixHome() {
                             BatchQueueItemStatus.NEEDS_REVIEW else BatchQueueItemStatus.FAILED
                         batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.PROCESSING,
                             target, System.currentTimeMillis(), failure.javaClass.simpleName)
-                        failures += queueItem.displayName + ": " + (failure.message ?: "Encryption failed")
+                        failures += queueItem.displayName + ": " + ("عملیات کامل نشد. فایل اصلی دست‌نخورده باقی مانده است؛ فضای خالی و دسترسی فایل را بررسی کنید.")
                     } finally { itemPassword.fill(0) }
                 }
                 batchFailures = failures
-                batchStatus = "Encryption finished: " + succeeded + " of " + selected.size + " files completed."
-                if (failures.isNotEmpty()) operationError = failures.size.toString() + " file(s) could not be encrypted. Other files continued independently."
+                batchStatus = "پایان رمزگذاری: " + succeeded + " از " + selected.size + " فایل با موفقیت انجام شد."
+                if (failures.isNotEmpty()) operationError = failures.size.toString() + " فایل رمزگذاری نشد؛ پردازش سایر فایل‌ها ادامه یافت."
                 durableBatchId?.let { finishBatch(it, failures.isNotEmpty()) }
             } catch (cancelled: CancellationException) {
                 durableBatchId?.let { batchQueueDao.compareAndSetBatchStatus(it, BatchQueueStatus.RUNNING,
                     BatchQueueStatus.PAUSED_NEEDS_PASSWORD, System.currentTimeMillis()) }
                 throw cancelled
             } catch (failure: Exception) {
-                operationError = failure.message ?: "The durable encryption queue could not be created."
+                operationError = "عملیات کامل نشد. فایل اصلی دست‌نخورده باقی مانده است؛ فضای خالی و دسترسی فایل را بررسی کنید."
                 durableBatchId?.let { finishBatch(it, true) }
             } finally {
                 passwordBytes.fill(0)
@@ -577,7 +630,8 @@ private fun VaultixHome() {
             if (!assessment.isValid || isDecrypting || isEncrypting) return
             val bytes = decryptPassword.toByteArray(Charsets.UTF_8)
             decryptPassword = ""; showDecryptionDialog = false
-            isDecrypting = true; operationError = null
+            selectedTab = VaultixTab.OPERATIONS
+        isDecrypting = true; operationError = null
             scope.launch { runResumedBatch(pendingResume, BatchQueueType.UNLOCK, bytes) }
             return
         }
@@ -610,12 +664,12 @@ private fun VaultixHome() {
                         batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.QUEUED,
                             BatchQueueItemStatus.NEEDS_PERMISSION, System.currentTimeMillis(),
                             "PERSISTED_READ_PERMISSION_MISSING")
-                        failures += queueItem.displayName + ": persistent read permission is unavailable."
+                        failures += queueItem.displayName + ": دسترسی پایدار خواندن در دسترس نیست."
                         return@forEachIndexed
                     }
                     if (batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.QUEUED,
                         BatchQueueItemStatus.PROCESSING, System.currentTimeMillis()) != 1) {
-                        failures += queueItem.displayName + ": queue state changed unexpectedly."
+                        failures += queueItem.displayName + ": وضعیت صف به‌طور غیرمنتظره تغییر کرد."
                         return@forEachIndexed
                     }
                     val itemPassword = passwordBytes.copyOf()
@@ -636,19 +690,19 @@ private fun VaultixHome() {
                             BatchQueueItemStatus.NEEDS_REVIEW else BatchQueueItemStatus.FAILED
                         batchQueueDao.compareAndSetItemStatus(queueItem.id, BatchQueueItemStatus.PROCESSING,
                             target, System.currentTimeMillis(), failure.javaClass.simpleName)
-                        failures += queueItem.displayName + ": " + (failure.message ?: "Decryption failed")
+                        failures += queueItem.displayName + ": " + ("عملیات کامل نشد. فایل اصلی دست‌نخورده باقی مانده است؛ فضای خالی و دسترسی فایل را بررسی کنید.")
                     } finally { itemPassword.fill(0) }
                 }
                 batchFailures = failures
-                batchStatus = "Decryption finished: " + succeeded + " of " + selected.size + " files completed."
-                if (failures.isNotEmpty()) operationError = failures.size.toString() + " file(s) could not be restored. Other files continued independently."
+                batchStatus = "پایان رمزگشایی: " + succeeded + " از " + selected.size + " فایل با موفقیت انجام شد."
+                if (failures.isNotEmpty()) operationError = failures.size.toString() + " فایل بازیابی نشد؛ پردازش سایر فایل‌ها ادامه یافت."
                 durableBatchId?.let { finishBatch(it, failures.isNotEmpty()) }
             } catch (cancelled: CancellationException) {
                 durableBatchId?.let { batchQueueDao.compareAndSetBatchStatus(it, BatchQueueStatus.RUNNING,
                     BatchQueueStatus.PAUSED_NEEDS_PASSWORD, System.currentTimeMillis()) }
                 throw cancelled
             } catch (failure: Exception) {
-                operationError = failure.message ?: "The durable decryption queue could not be created."
+                operationError = "عملیات کامل نشد. فایل اصلی دست‌نخورده باقی مانده است؛ فضای خالی و دسترسی فایل را بررسی کنید."
                 durableBatchId?.let { finishBatch(it, true) }
             } finally {
                 passwordBytes.fill(0)
@@ -657,11 +711,12 @@ private fun VaultixHome() {
         }
     }
 
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
     Surface(modifier = Modifier.fillMaxSize(), color = VaultNavy) {
+        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .weight(1f)
                 .imePadding()
                 .verticalScroll(homeScrollState)
                 .padding(horizontal = 22.dp, vertical = 24.dp),
@@ -674,7 +729,7 @@ private fun VaultixHome() {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Vaultix", color = VaultSilver, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-                    Text("YOUR FILES. YOUR PRIVACY.", color = VaultBlue, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                    Text("حریم خصوصی، بدون فضای ابری", color = VaultBlue, fontSize = 10.sp, letterSpacing = 0.4.sp)
                 }
                 Box(
                     modifier = Modifier
@@ -687,6 +742,7 @@ private fun VaultixHome() {
                 }
             }
 
+            if (selectedTab == VaultixTab.HOME) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = VaultPanel,
@@ -698,56 +754,111 @@ private fun VaultixHome() {
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(9.dp).background(VaultBlue, CircleShape))
-                        Text("  OFFLINE PROTECTION", color = VaultBlue, fontSize = 11.sp, letterSpacing = 1.sp)
+                        Text("  محافظت آفلاین", color = VaultBlue, fontSize = 11.sp, letterSpacing = 1.sp)
                     }
-                    Text("Your private vault", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Text("گاوصندوق خصوصی شما", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Encrypt files before sharing or keep them protected on your device.",
+                        "فایل‌ها را پیش از اشتراک‌گذاری رمزگذاری کنید یا در همین دستگاه امن نگه دارید.",
                         color = VaultMuted,
                         fontSize = 14.sp,
                         lineHeight = 21.sp
                     )
                     Text(
-                        "No account  •  No cloud  •  Your files stay yours",
+                        "بدون حساب کاربری • بدون فضای ابری • فایل‌ها متعلق به شما هستند",
                         color = VaultSilver.copy(alpha = 0.78f),
                         fontSize = 11.sp
                     )
                 }
             }
 
-            Text("FILE SECURITY", color = VaultMuted, fontSize = 11.sp, letterSpacing = 1.4.sp)
+            Text("امنیت فایل‌ها", color = VaultMuted, fontSize = 11.sp, letterSpacing = 1.4.sp)
 
             ActionCard(
-                title = "Encrypt files",
-                description = "Select one or more documents, photos or archives to create protected .vltx copies.",
-                action = "CHOOSE FILES",
-                selected = selectedForEncryption.takeIf { it.isNotEmpty() }?.let { if (it.size == 1) it.first().uri.lastPathSegment else it.size.toString() + " files selected" },
+                title = "رمزگذاری فایل‌ها",
+                description = "یک یا چند سند، عکس یا فایل فشرده را برای ساخت نسخه رمزگذاری‌شده انتخاب کنید.",
+                action = "انتخاب فایل‌ها",
+                selected = selectedForEncryption.takeIf { it.isNotEmpty() }?.let { if (it.size == 1) it.first().uri.lastPathSegment else it.size.toString() + " فایل انتخاب شده" },
                 permissionRetained = selectedForEncryption.takeIf { it.isNotEmpty() }?.all { it.persistedReadPermission },
                 enabled = !isEncrypting && !isDecrypting,
                 onClick = {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                        operationError = "Secure output publishing currently requires Android 10 or later."
+                        operationError = "ذخیره امن خروجی به اندروید ۱۰ یا بالاتر نیاز دارد."
                     } else {                        encryptPicker.launch(arrayOf("*/*"))
                     }
                 }
             )
 
             ActionCard(
-                title = "Decrypt files",
-                description = "Select one or more .vltx containers and restore their original contents.",
-                action = "SELECT .VLTX FILES",
-                selected = selectedForDecryption.takeIf { it.isNotEmpty() }?.let { if (it.size == 1) it.first().uri.lastPathSegment else it.size.toString() + " files selected" },
+                title = "رمزگشایی فایل‌ها",
+                description = "یک یا چند فایل ‎.vltx را انتخاب کنید تا محتوای اصلی آن‌ها بازیابی شود.",
+                action = "انتخاب فایل‌های ‎.vltx",
+                selected = selectedForDecryption.takeIf { it.isNotEmpty() }?.let { if (it.size == 1) it.first().uri.lastPathSegment else it.size.toString() + " فایل انتخاب شده" },
                 permissionRetained = selectedForDecryption.takeIf { it.isNotEmpty() }?.all { it.persistedReadPermission },
                 enabled = !isEncrypting && !isDecrypting,
                 onClick = {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                        operationError = "Secure output publishing currently requires Android 10 or later."
+                        operationError = "ذخیره امن خروجی به اندروید ۱۰ یا بالاتر نیاز دارد."
                     } else {
                         decryptPicker.launch(arrayOf("*/*"))
                     }
                 }
             )
 
+            }
+
+            if (selectedTab == VaultixTab.VAULT) {
+                Text("گاوصندوق فایل‌ها", color = VaultSilver, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "فایل‌های رمزگذاری‌شده در فضای خصوصی برنامه نگهداری می‌شوند و در فایل‌منیجر نمایش داده نمی‌شوند.",
+                    color = VaultMuted, fontSize = 13.sp, lineHeight = 20.sp
+                )
+                if (vaultFiles.isEmpty()) {
+                    Surface(Modifier.fillMaxWidth(), color = VaultPanel, shape = RoundedCornerShape(18.dp)) {
+                        Text(
+                            "هنوز فایلی در گاوصندوق ندارید. پس از رمزگذاری، فایل‌ها اینجا نمایش داده می‌شوند.",
+                            Modifier.padding(18.dp), color = VaultMuted, fontSize = 13.sp, lineHeight = 20.sp
+                        )
+                    }
+                } else {
+                    vaultFiles.forEach { file ->
+                        Surface(Modifier.fillMaxWidth(), color = VaultPanel, shape = RoundedCornerShape(18.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(file.displayName, color = VaultSilver, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${formatFileSize(file.sizeBytes)}  •  ${formatJalaliDate(file.createdAtEpochMs, "yyyy/MM/dd HH:mm")}",
+                                    color = VaultMuted, fontSize = 11.sp
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        enabled = !isEncrypting && !isDecrypting,
+                                        onClick = {
+                                            selectedForDecryption = listOf(SelectedDocument(file.uri, true, false))
+                                            decryptPassword = ""
+                                            operationError = null
+                                            showDecryptionDialog = true
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("رمزگشایی") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                launchOutputShare(context, file.uri.toString(), file.displayName, "application/octet-stream")
+                                            }.onFailure { operationError = "اشتراک‌گذاری فایل انجام نشد." }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("اشتراک‌گذاری") }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "توجه: با حذف برنامه یا پاک‌کردن داده‌های آن، فایل‌های این گاوصندوق نیز حذف می‌شوند.",
+                    color = VaultMuted, fontSize = 11.sp, lineHeight = 17.sp
+                )
+            }
+
+            if (selectedTab == VaultixTab.OPERATIONS) {
             if (isEncrypting || isDecrypting) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -761,7 +872,7 @@ private fun VaultixHome() {
                                 color = VaultBlue,
                                 strokeWidth = 2.dp
                             )
-                            Text(if (isEncrypting) "  Encrypting file " + (batchProgress?.first ?: 0) + " of " + (batchProgress?.second ?: 0) + "…" else "  Decrypting file " + (batchProgress?.first ?: 0) + " of " + (batchProgress?.second ?: 0) + "…", color = VaultSilver, fontSize = 13.sp)
+                            Text(if (isEncrypting) "  در حال رمزگذاری فایل " + (batchProgress?.first ?: 0) + " از " + (batchProgress?.second ?: 0) + "…" else "  در حال رمزگشایی فایل " + (batchProgress?.first ?: 0) + " از " + (batchProgress?.second ?: 0) + "…", color = VaultSilver, fontSize = 13.sp)
                         }
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
@@ -769,7 +880,7 @@ private fun VaultixHome() {
                             trackColor = VaultNavy
                         )
                         Text(
-                            "Keep Vaultix open. The original file is not modified.",
+                            "برنامه Vaultix را باز نگه دارید. فایل اصلی تغییری نمی‌کند.",
                             color = VaultMuted,
                             fontSize = 11.sp
                         )
@@ -778,19 +889,19 @@ private fun VaultixHome() {
             }
 
             batchStatus?.let { message ->
-                StatusCard(title = "Batch completed", message = message, success = batchFailures.isEmpty())
+                StatusCard(title = "پایان پردازش دسته‌ای", message = message, success = batchFailures.isEmpty())
             }
             batchFailures.takeIf { it.isNotEmpty() }?.let { failures ->
-                StatusCard(title = "Files needing attention", message = failures.joinToString("\n"), success = false)
+                StatusCard(title = "فایل‌های نیازمند رسیدگی", message = failures.joinToString("\n"), success = false)
             }
 
             operationError?.let { message ->
-                StatusCard(title = "Operation not completed", message = message, success = false)
+                StatusCard(title = "عملیات کامل نشد", message = message, success = false)
             }
 
             recoveryNotice?.let { (message, safe) ->
                 StatusCard(
-                    title = if (safe) "Recovery completed" else "Recovery needs attention",
+                    title = if (safe) "بازیابی انجام شد" else "بازیابی نیازمند رسیدگی است",
                     message = message,
                     success = safe
                 )
@@ -799,45 +910,45 @@ private fun VaultixHome() {
                 OutlinedButton(
                     onClick = {
                         historyFilter = "ATTENTION"
-                        scope.launch { homeScrollState.animateScrollTo(homeScrollState.maxValue) }
+                        selectedTab = VaultixTab.HISTORY
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("OPEN RECOVERY HISTORY")
+                    Text("نمایش سوابق بازیابی")
                 }
             }
 
             if (openBatches.isNotEmpty()) {
                 Surface(modifier = Modifier.fillMaxWidth(), color = VaultPanel, shape = RoundedCornerShape(18.dp)) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Saved batch queue", color = VaultSilver, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text("صف فایل‌های ذخیره‌شده", color = VaultSilver, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         openBatches.forEach { entry ->
                             val completedCount = entry.items.count { it.status == BatchQueueItemStatus.COMPLETED }
-                            val kind = if (entry.batch.type == BatchQueueType.LOCK) "Encryption" else "Decryption"
+                            val kind = if (entry.batch.type == BatchQueueType.LOCK) "رمزگذاری" else "رمزگشایی"
                             val state = when (entry.batch.status) {
-                                BatchQueueStatus.READY -> "Ready"
-                                BatchQueueStatus.RUNNING -> "Running"
-                                BatchQueueStatus.PAUSED_NEEDS_PASSWORD -> "Paused — password required"
-                                BatchQueueStatus.NEEDS_ATTENTION -> "Needs attention"
-                                BatchQueueStatus.COMPLETED_WITH_ERRORS -> "Completed with errors"
-                                BatchQueueStatus.COMPLETED -> "Completed"
-                                BatchQueueStatus.CANCELLED -> "Cancelled"
+                                BatchQueueStatus.READY -> "آماده"
+                                BatchQueueStatus.RUNNING -> "در حال اجرا"
+                                BatchQueueStatus.PAUSED_NEEDS_PASSWORD -> "متوقف‌شده — ورود گذرواژه لازم است"
+                                BatchQueueStatus.NEEDS_ATTENTION -> "نیازمند رسیدگی"
+                                BatchQueueStatus.COMPLETED_WITH_ERRORS -> "پایان با خطا"
+                                BatchQueueStatus.COMPLETED -> "تکمیل‌شده"
+                                BatchQueueStatus.CANCELLED -> "لغوشده"
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("$kind · $state · $completedCount/${entry.items.size} completed", color = VaultBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("$kind · $state · $completedCount از ${entry.items.size} تکمیل‌شده", color = VaultBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 entry.items.forEach { item ->
                                     val itemState = when (item.status) {
-                                        BatchQueueItemStatus.QUEUED -> "Queued"
-                                        BatchQueueItemStatus.PROCESSING -> "Interrupted — review required"
-                                        BatchQueueItemStatus.COMPLETED -> "Completed"
-                                        BatchQueueItemStatus.FAILED -> "Failed"
-                                        BatchQueueItemStatus.NEEDS_PERMISSION -> "Access required"
-                                        BatchQueueItemStatus.NEEDS_REVIEW -> "Review required"
+                                        BatchQueueItemStatus.QUEUED -> "در صف"
+                                        BatchQueueItemStatus.PROCESSING -> "متوقف‌شده — نیازمند بررسی"
+                                        BatchQueueItemStatus.COMPLETED -> "تکمیل‌شده"
+                                        BatchQueueItemStatus.FAILED -> "ناموفق"
+                                        BatchQueueItemStatus.NEEDS_PERMISSION -> "نیازمند دسترسی"
+                                        BatchQueueItemStatus.NEEDS_REVIEW -> "نیازمند بررسی"
                                     }
                                     Text("• ${item.displayName} — $itemState", color = if (item.status == BatchQueueItemStatus.NEEDS_REVIEW || item.status == BatchQueueItemStatus.NEEDS_PERMISSION || item.status == BatchQueueItemStatus.FAILED) VaultSilver else VaultMuted, fontSize = 11.sp)
                                     if (item.status == BatchQueueItemStatus.NEEDS_REVIEW) {
                                         Text(
-                                            "This item is not retried automatically because its operation journal shows progress that needs manual review. Inspect the recorded operation before deciding what to do next.",
+                                            "این فایل به‌صورت خودکار دوباره اجرا نمی‌شود؛ سوابق عملیات نشان می‌دهد پیش از ادامه به بررسی دستی نیاز دارد. پیش از هر اقدامی جزئیات عملیات ثبت‌شده را ببینید.",
                                             color = VaultMuted,
                                             fontSize = 10.sp,
                                             lineHeight = 14.sp
@@ -853,7 +964,7 @@ private fun VaultixHome() {
                                                 },
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                Text("OPEN OPERATION DETAILS")
+                                                Text("نمایش جزئیات عملیات")
                                             }
                                         } else {
                                             val operationId = item.operationId
@@ -868,10 +979,10 @@ private fun VaultixHome() {
                                                                 if (historicalOperation != null) {
                                                                     selectedHistoryEntry = historicalOperation
                                                                 } else {
-                                                                    operationDetailsLoadError = "The recorded operation could not be found."
+                                                                    operationDetailsLoadError = "جزئیات عملیات ثبت‌شده پیدا نشد."
                                                                 }
                                                             } catch (_: Exception) {
-                                                                operationDetailsLoadError = "Could not load operation details. Please try again."
+                                                                operationDetailsLoadError = "بارگذاری جزئیات عملیات انجام نشد. دوباره تلاش کنید."
                                                             } finally {
                                                                 operationDetailsLoadingId = null
                                                             }
@@ -882,9 +993,9 @@ private fun VaultixHome() {
                                                 ) {
                                                     Text(
                                                         if (operationDetailsLoadingId == operationId) {
-                                                            "LOADING OPERATION..."
+                                                            "در حال بارگذاری عملیات..."
                                                         } else {
-                                                            "LOAD OPERATION DETAILS"
+                                                            "بارگذاری جزئیات عملیات"
                                                         }
                                                     )
                                                 }
@@ -898,7 +1009,7 @@ private fun VaultixHome() {
                                                 }
                                             } else {
                                                 Text(
-                                                    "Operation ID is unavailable, so its details cannot be loaded.",
+                                                    "شناسه عملیات در دسترس نیست؛ بنابراین جزئیات آن بارگذاری نمی‌شود.",
                                                     color = VaultMuted,
                                                     fontSize = 9.sp,
                                                     lineHeight = 13.sp
@@ -906,9 +1017,9 @@ private fun VaultixHome() {
                                             }
                                             Text(
                                                 buildString {
-                                                    append("Operation ID: ")
-                                                    append(operationId ?: "unavailable")
-                                                    item.errorCode?.let { append(" · Error: ").append(it) }
+                                                    append("شناسه عملیات: ")
+                                                    append(operationId ?: "نامشخص")
+                                                    item.errorCode?.let { append(" · خطا: ").append(it) }
                                                 },
                                                 color = VaultMuted,
                                                 fontSize = 9.sp,
@@ -925,7 +1036,7 @@ private fun VaultixHome() {
                                             enabled = !isEncrypting && !isDecrypting,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("RESELECT THE SAME FILE")
+                                            Text("انتخاب دوباره همان فایل")
                                         }
                                     }
                                 }
@@ -940,7 +1051,7 @@ private fun VaultixHome() {
                                             decryptPassword = ""; showDecryptionDialog = true
                                         }
                                     }, enabled = !isEncrypting && !isDecrypting, modifier = Modifier.fillMaxWidth()) {
-                                        Text(if (entry.batch.type == BatchQueueType.LOCK) "RESUME ENCRYPTION" else "RESUME DECRYPTION")
+                                        Text(if (entry.batch.type == BatchQueueType.LOCK) "ادامه رمزگذاری" else "ادامه رمزگشایی")
                                     }
                                 }
                             }
@@ -955,10 +1066,10 @@ private fun VaultixHome() {
                     shape = RoundedCornerShape(18.dp)
                 ) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("FILE ENCRYPTED AND VERIFIED", color = VaultBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("فایل رمزگذاری و صحت‌سنجی شد", color = VaultBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(result.outputDisplayName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "The protected copy was saved. Your original file remains unchanged.",
+                            "نسخه رمزگذاری‌شده ذخیره شد. فایل اصلی بدون تغییر باقی مانده است.",
                             color = VaultMuted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp
@@ -970,11 +1081,11 @@ private fun VaultixHome() {
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
                                 runCatching { context.startActivity(intent) }
-                                    .onFailure { operationError = "The encrypted file was saved, but no app could open it." }
+                                    .onFailure { operationError = "فایل رمزگذاری‌شده ذخیره شد، اما برنامه‌ای برای بازکردن آن پیدا نشد." }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("OPEN ENCRYPTED FILE")
+                            Text("بازکردن فایل رمزگذاری‌شده")
                         }
                         OutlinedButton(
                             onClick = {
@@ -986,12 +1097,12 @@ private fun VaultixHome() {
                                         mimeType = "application/octet-stream"
                                     )
                                 }.onFailure {
-                                    operationError = "The encrypted file was saved, but sharing could not be started."
+                                    operationError = "فایل رمزگذاری‌شده ذخیره شد، اما اشتراک‌گذاری آغاز نشد."
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("SHARE ENCRYPTED FILE")
+                            Text("اشتراک‌گذاری فایل رمزگذاری‌شده")
                         }
                     }
                 }
@@ -1005,10 +1116,10 @@ private fun VaultixHome() {
                     shape = RoundedCornerShape(18.dp)
                 ) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("FILE RESTORED AND VERIFIED", color = VaultBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("فایل بازیابی و صحت‌سنجی شد", color = VaultBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(result.outputDisplayName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "The restored file was authenticated and saved. The encrypted source remains unchanged.",
+                            "فایل بازیابی‌شده تأیید و ذخیره شد. نسخه رمزگذاری‌شده اصلی بدون تغییر باقی مانده است.",
                             color = VaultMuted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp
@@ -1020,11 +1131,11 @@ private fun VaultixHome() {
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
                                 runCatching { context.startActivity(intent) }
-                                    .onFailure { operationError = "The restored file was saved, but no app could open it." }
+                                    .onFailure { operationError = "فایل بازیابی‌شده ذخیره شد، اما برنامه‌ای برای بازکردن آن پیدا نشد." }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("OPEN RESTORED FILE")
+                            Text("بازکردن فایل بازیابی‌شده")
                         }
                         OutlinedButton(
                             onClick = {
@@ -1037,17 +1148,20 @@ private fun VaultixHome() {
                                             ?: "application/octet-stream"
                                     )
                                 }.onFailure {
-                                    operationError = "The restored file was saved, but sharing could not be started."
+                                    operationError = "فایل بازیابی‌شده ذخیره شد، اما اشتراک‌گذاری آغاز نشد."
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("SHARE RESTORED FILE")
+                            Text("اشتراک‌گذاری فایل بازیابی‌شده")
                         }
                     }
                 }
             }
 
+            }
+
+            if (selectedTab == VaultixTab.HISTORY) {
             OperationHistorySection(
                 operations = filteredOperations,
                 totalOperations = recentOperations.size,
@@ -1058,17 +1172,32 @@ private fun VaultixHome() {
                 onSelectOperation = { selectedHistoryEntry = it }
             )
 
-            Text(
-                "SECURITY FIRST  •  BUILT FOR ANDROID",
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
-                color = VaultMuted.copy(alpha = 0.65f),
-                fontSize = 9.sp,
-                letterSpacing = 1.1.sp,
-                textAlign = TextAlign.Center
-            )
+            }
         }
-    }
 
+        Row(
+            modifier = Modifier.fillMaxWidth().background(VaultPanel).padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            VaultixTab.values().forEach { tab ->
+                Column(
+                    modifier = Modifier.weight(1f).clickable { selectedTab = tab }.padding(vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(tab.symbol, color = if (selectedTab == tab) VaultBlue else VaultMuted, fontSize = 19.sp)
+                    Text(
+                        tab.label,
+                        color = if (selectedTab == tab) VaultSilver else VaultMuted,
+                        fontSize = 10.sp,
+                        fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+      }
+    }
+    }
 
     selectedHistoryEntry?.let { entry ->
         OperationDetailsDialog(
@@ -1092,7 +1221,7 @@ private fun VaultixHome() {
 
     if (showDecryptionDialog) {
         DecryptionPasswordDialog(
-            fileName = if (resumeBatchId != null) "Saved decryption batch" else selectedForDecryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "Encrypted file" else it.size.toString() + " encrypted files" },
+            fileName = if (resumeBatchId != null) "دسته رمزگشایی ذخیره‌شده" else selectedForDecryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "فایل رمزگذاری‌شده" else it.size.toString() + " فایل رمزگذاری‌شده" },
             password = decryptPassword,
             onPasswordChange = { decryptPassword = it },
             onDismiss = {
@@ -1106,7 +1235,7 @@ private fun VaultixHome() {
 
     if (showEncryptionDialog) {
         EncryptionPasswordDialog(
-            fileName = if (resumeBatchId != null) "Saved encryption batch" else selectedForEncryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "Selected file" else it.size.toString() + " files" },
+            fileName = if (resumeBatchId != null) "دسته رمزگذاری ذخیره‌شده" else selectedForEncryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "فایل انتخاب‌شده" else it.size.toString() + " فایل" },
             password = password,
             confirmPassword = confirmPassword,
             onPasswordChange = { password = it },
@@ -1133,13 +1262,20 @@ private fun EncryptionPasswordDialog(
     onEncrypt: () -> Unit
 ) {
     val assessment = Vlt1PasswordPolicy.assess(password)
+    val strengthLabel = when (assessment.strength.name) {
+        "WEAK" -> "ضعیف"
+        "FAIR" -> "متوسط"
+        "STRONG" -> "قوی"
+        else -> "نامشخص"
+    }
     val passwordsMatch = password == confirmPassword
     val canEncrypt = assessment.isValid && passwordsMatch
 
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
     AlertDialog(
         modifier = Modifier.imePadding(),
         onDismissRequest = onDismiss,
-        title = { Text("Protect this file") },
+        title = { Text("محافظت از این فایل") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1150,18 +1286,18 @@ private fun EncryptionPasswordDialog(
                     value = password,
                     onValueChange = onPasswordChange,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Password") },
+                    label = { Text("گذرواژه") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                 )
                 Text(
                     text = if (password.isEmpty()) {
-                        "Use at least 8 UTF-8 bytes. Passwords are case-sensitive."
+                        "گذرواژه باید دست‌کم ۸ بایت UTF-8 باشد و به بزرگی و کوچکی حروف حساس است."
                     } else if (!assessment.isValid) {
-                        assessment.reason ?: "Password is not valid."
+                        passwordAssessmentMessage(assessment)
                     } else {
-                        "Password strength: ${assessment.strength.name.lowercase()}"
+                        "قدرت گذرواژه: $strengthLabel"
                     },
                     color = if (assessment.isValid) VaultBlue else VaultMuted,
                     fontSize = 11.sp
@@ -1170,16 +1306,16 @@ private fun EncryptionPasswordDialog(
                     value = confirmPassword,
                     onValueChange = onConfirmPasswordChange,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Confirm password") },
+                    label = { Text("تکرار گذرواژه") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                 )
                 if (confirmPassword.isNotEmpty() && !passwordsMatch) {
-                    Text("Passwords do not match.", color = Color(0xFFFF8A80), fontSize = 11.sp)
+                    Text("گذرواژه‌ها یکسان نیستند.", color = Color(0xFFFF8A80), fontSize = 11.sp)
                 }
                 Text(
-                    "Vaultix cannot recover a forgotten password. Keep it somewhere safe.",
+                    "اگر گذرواژه را فراموش کنید، Vaultix نمی‌تواند آن را بازیابی کند. آن را در جای امنی نگه دارید.",
                     color = VaultMuted,
                     fontSize = 11.sp,
                     lineHeight = 16.sp
@@ -1188,16 +1324,17 @@ private fun EncryptionPasswordDialog(
         },
         confirmButton = {
             Button(onClick = onEncrypt, enabled = canEncrypt) {
-                Text("ENCRYPT FILE")
+                Text("رمزگذاری فایل")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("CANCEL") }
+            TextButton(onClick = onDismiss) { Text("انصراف") }
         },
         containerColor = VaultPanel,
         titleContentColor = VaultSilver,
         textContentColor = Color.White
     )
+    }
 }
 
 
@@ -1210,10 +1347,11 @@ private fun DecryptionPasswordDialog(
     onDecrypt: () -> Unit
 ) {
     val assessment = Vlt1PasswordPolicy.assess(password)
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
     AlertDialog(
         modifier = Modifier.imePadding(),
         onDismissRequest = onDismiss,
-        title = { Text("Unlock this file") },
+        title = { Text("بازکردن قفل فایل") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1224,13 +1362,13 @@ private fun DecryptionPasswordDialog(
                     value = password,
                     onValueChange = onPasswordChange,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Password") },
+                    label = { Text("گذرواژه") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                 )
                 Text(
-                    "Enter the exact password used when this file was encrypted.",
+                    "همان گذرواژه‌ای را وارد کنید که هنگام رمزگذاری این فایل استفاده شد.",
                     color = VaultMuted,
                     fontSize = 11.sp
                 )
@@ -1238,16 +1376,17 @@ private fun DecryptionPasswordDialog(
         },
         confirmButton = {
             Button(onClick = onDecrypt, enabled = assessment.isValid) {
-                Text("DECRYPT FILE")
+                Text("رمزگشایی فایل")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("CANCEL") }
+            TextButton(onClick = onDismiss) { Text("انصراف") }
         },
         containerColor = VaultPanel,
         titleContentColor = VaultSilver,
         textContentColor = Color.White
     )
+    }
 }
 
 @Composable
@@ -1291,12 +1430,12 @@ private fun ActionCard(
             Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text(description, color = VaultMuted, fontSize = 13.sp, lineHeight = 19.sp)
             if (selected != null) {
-                Text("Selected: $selected", color = VaultBlue, fontSize = 11.sp, maxLines = 2)
+                Text("انتخاب‌شده: $selected", color = VaultBlue, fontSize = 11.sp, maxLines = 2)
                 Text(
                     if (permissionRetained == true) {
-                        "Read access retained for future operations"
+                        "دسترسی خواندن برای عملیات بعدی حفظ شده است"
                     } else {
-                        "Access may need to be granted again after leaving the app"                    },
+                        "ممکن است پس از خروج از برنامه لازم باشد دوباره دسترسی بدهید"                    },
                     color = VaultMuted,
                     fontSize = 10.sp
                 )
@@ -1340,28 +1479,28 @@ private fun OperationHistorySection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("RECENT ACTIVITY", color = VaultSilver, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("$totalOperations shown", color = VaultMuted, fontSize = 10.sp)
+                Text("فعالیت‌های اخیر", color = VaultSilver, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("نمایش $totalOperations عملیات", color = VaultMuted, fontSize = 10.sp)
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Completed: $completedCount", color = VaultBlue, fontSize = 10.sp)
-                Text("Needs attention: $attentionCount", color = if (attentionCount > 0) Color(0xFFFFB4AB) else VaultMuted, fontSize = 10.sp)
+                Text("تکمیل‌شده: $completedCount", color = VaultBlue, fontSize = 10.sp)
+                Text("نیازمند رسیدگی: $attentionCount", color = if (attentionCount > 0) Color(0xFFFFB4AB) else VaultMuted, fontSize = 10.sp)
             }
             OutlinedTextField(
                 value = historyQuery,
                 onValueChange = onHistoryQueryChange,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Search files, operation ID or error") }
+                label = { Text("جست‌وجوی نام فایل، شناسه عملیات یا خطا") }
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                listOf("ALL" to "All", "ENCRYPT" to "Encrypt", "DECRYPT" to "Decrypt", "ATTENTION" to "Attention")
+                listOf("ALL" to "همه", "ENCRYPT" to "رمزگذاری", "DECRYPT" to "رمزگشایی", "ATTENTION" to "نیازمند رسیدگی")
                     .forEach { (key, label) ->
                         TextButton(onClick = { onHistoryFilterChange(key) }) {
                             Text(
@@ -1375,9 +1514,9 @@ private fun OperationHistorySection(
             if (operations.isEmpty()) {
                 Text(
                     if (historyQuery.isNotBlank() || historyFilter != "ALL") {
-                        "No operations match this search or filter."
+                        "عملیاتی با این جست‌وجو یا فیلتر پیدا نشد."
                     } else {
-                        "Your file operations will appear here."
+                        "سوابق عملیات فایل‌ها اینجا نمایش داده می‌شود."
                     },
                     color = VaultMuted,
                     fontSize = 12.sp
@@ -1406,7 +1545,7 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
         needsAttention -> Color(0xFFFF8A80)
         else -> VaultMuted
     }
-    val action = if (operation.type == OperationType.LOCK) "ENCRYPTED" else "DECRYPTED"
+    val action = if (operation.type == OperationType.LOCK) "رمزگذاری‌شده" else "رمزگشایی‌شده"
     val date = remember(operation.createdAtEpochMs) {
         formatJalaliDate(operation.createdAtEpochMs, "yyyy/MM/dd  HH:mm")
     }
@@ -1421,7 +1560,7 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                if (operation.type == OperationType.LOCK) "Encrypt file" else "Decrypt file",
+                if (operation.type == OperationType.LOCK) "رمزگذاری فایل" else "رمزگشایی فایل",
                 color = Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
@@ -1437,7 +1576,7 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
             Text(item.originalDisplayName, color = VaultSilver, fontSize = 11.sp, maxLines = 1)
         }
         Text(date, color = VaultMuted, fontSize = 9.sp)
-        Text("Tap to view operation details", color = VaultBlue.copy(alpha = 0.75f), fontSize = 9.sp)
+        Text("برای دیدن جزئیات عملیات لمس کنید", color = VaultBlue.copy(alpha = 0.75f), fontSize = 9.sp)
     }
 }
 
@@ -1467,26 +1606,27 @@ private fun OperationDetailsDialog(
     val duration = remember(operation.createdAtEpochMs, operation.updatedAtEpochMs) {
         formatOperationDuration(operation.createdAtEpochMs, operation.updatedAtEpochMs)
     }
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (operation.type == OperationType.LOCK) "Encryption details" else "Decryption details", color = VaultSilver) },
+        title = { Text(if (operation.type == OperationType.LOCK) "جزئیات رمزگذاری" else "جزئیات رمزگشایی", color = VaultSilver) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                DetailLine("Status", operationStatusLabel(operation.status))
-                DetailLine("Created", created)
-                DetailLine("Last updated", updated)
-                DetailLine("Elapsed time", duration)
-                DetailLine("Operation ID", operation.id)
+                DetailLine("وضعیت", operationStatusLabel(operation.status))
+                DetailLine("زمان ایجاد", created)
+                DetailLine("آخرین به‌روزرسانی", updated)
+                DetailLine("مدت زمان", duration)
+                DetailLine("شناسه عملیات", operation.id)
                 operation.errorCode?.let { code ->
-                    DetailLine("Error code", code)
+                    DetailLine("کد خطا", code)
                     Text(errorCodeDescription(code), color = Color(0xFFFFB4AB), fontSize = 11.sp, lineHeight = 16.sp)
                 }
                 if (canRecoverSourceDeletion) {
                     Text(
-                        "No file is deleted automatically. After you enter the original password and tap VERIFY & RESUME, Vaultix authenticates the saved encrypted output again before attempting deletion of the exact original file. Encryption will not be repeated.",
+                        "هیچ فایلی به‌صورت خودکار حذف نمی‌شود. پس از واردکردن گذرواژه و انتخاب «بررسی و ادامه»، خروجی رمزگذاری‌شده دوباره بررسی می‌شود و سپس فقط حذف همان فایل اصلی انجام می‌گیرد. رمزگذاری تکرار نخواهد شد.",
                         color = VaultMuted,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
@@ -1496,7 +1636,7 @@ private fun OperationDetailsDialog(
                         onValueChange = { recoveryPassword = it; recoveryMessage = null },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Original encryption password") },
+                        label = { Text("گذرواژه اصلی رمزگذاری") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                     )
@@ -1505,17 +1645,17 @@ private fun OperationDetailsDialog(
                     }
                 }
                 entry.items.forEachIndexed { index, item ->
-                    if (entry.items.size > 1) Text("File ${index + 1}", color = VaultBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    DetailLine("File name", item.originalDisplayName)
-                    DetailLine("File status", item.status.name.replace('_', ' '))
-                    DetailLine("Type", item.mimeType ?: "Unknown")
-                    DetailLine("Size", item.expectedSizeBytes?.let(::formatFileSize) ?: "Unknown")
+                    if (entry.items.size > 1) Text("فایل ${index + 1}", color = VaultBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    DetailLine("نام فایل", item.originalDisplayName)
+                    DetailLine("وضعیت فایل", item.status.name.replace('_', ' '))
+                    DetailLine("نوع", item.mimeType ?: "نامشخص")
+                    DetailLine("حجم", item.expectedSizeBytes?.let(::formatFileSize) ?: "نامشخص")
                     item.errorCode?.let { code ->
-                        DetailLine("File error", code)
+                        DetailLine("خطای فایل", code)
                         Text(errorCodeDescription(code), color = Color(0xFFFFB4AB), fontSize = 11.sp)
                     }
                 }
-                Text("For privacy, file-provider addresses and internal storage paths are not shown.", color = VaultMuted, fontSize = 10.sp, lineHeight = 14.sp)
+                Text("برای حفظ حریم خصوصی، نشانی فایل و مسیرهای داخلی نمایش داده نمی‌شوند.", color = VaultMuted, fontSize = 10.sp, lineHeight = 14.sp)
             }
         },
         confirmButton = {
@@ -1526,45 +1666,46 @@ private fun OperationDetailsDialog(
                         onClick = {
                             recoveryScope.launch {
                                 recoveryInProgress = true
-                                recoveryMessage = "Authenticating the saved encrypted output…"
+                                recoveryMessage = "در حال بررسی اصالت خروجی رمزگذاری‌شده…"
                                 val enteredPassword = recoveryPassword
                                 recoveryPassword = ""
                                 try {
                                     recoveryMessage = when (onRecoverSourceDeletion(operation.id, enteredPassword).state) {
                                         InterruptedSourceDeletionState.COMPLETED ->
-                                            "Verified. The original source was deleted successfully."
+                                            "تأیید شد. فایل اصلی با موفقیت حذف شد."
                                         InterruptedSourceDeletionState.SOURCE_ALREADY_MISSING ->
-                                            "Verified. The original source was already missing."
+                                            "تأیید شد. فایل اصلی از قبل وجود نداشت."
                                         InterruptedSourceDeletionState.SOURCE_RETAINED_RETRYABLE ->
-                                            "The original source was retained. Check provider access and retry."
+                                            "فایل اصلی حفظ شد. دسترسی منبع را بررسی و دوباره تلاش کنید."
                                         InterruptedSourceDeletionState.OUTPUT_NOT_VERIFIED ->
-                                            "Authentication failed. The original source was not deleted."
+                                            "تأیید اصالت ناموفق بود. فایل اصلی حذف نشد."
                                         InterruptedSourceDeletionState.JOURNAL_REJECTED,
                                         InterruptedSourceDeletionState.OPERATION_NOT_FOUND,
                                         InterruptedSourceDeletionState.UNSUPPORTED_OPERATION ->
-                                            "Recovery was rejected. The original source was not deleted."
+                                            "بازیابی رد شد. فایل اصلی حذف نشد."
                                     }
                                 } catch (cancelled: CancellationException) {
-                                    recoveryMessage = "Recovery was interrupted. Reopen operation details and check its saved status before retrying."
+                                    recoveryMessage = "بازیابی متوقف شد. پیش از تلاش دوباره، جزئیات عملیات و وضعیت ذخیره‌شده را بررسی کنید."
                                     throw cancelled
                                 } catch (_: Exception) {
-                                    recoveryMessage = "Recovery failed. Reopen operation details and check its saved status before retrying."
+                                    recoveryMessage = "بازیابی ناموفق بود. پیش از تلاش دوباره، جزئیات عملیات و وضعیت ذخیره‌شده را بررسی کنید."
                                 } finally {
                                     recoveryInProgress = false
                                 }
                             }
                         }
                     ) {
-                        Text(if (recoveryInProgress) "VERIFYING…" else "VERIFY & RESUME")
+                        Text(if (recoveryInProgress) "در حال بررسی…" else "بررسی و ادامه")
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("CLOSE") }
+                TextButton(onClick = onDismiss) { Text("بستن") }
             }
         },
         containerColor = VaultPanel,
         titleContentColor = VaultSilver,
         textContentColor = Color.White
     )
+    }
 }
 
 @Composable
@@ -1573,6 +1714,15 @@ private fun DetailLine(label: String, value: String) {
         Text(label, color = VaultMuted, fontSize = 10.sp)
         Text(value, color = VaultSilver, fontSize = 12.sp, lineHeight = 16.sp)
     }
+}
+
+private fun passwordAssessmentMessage(assessment: ir.behnamghafari.vaultix.crypto.Vlt1PasswordAssessment): String = when {
+    assessment.utf8Length == 0 -> "گذرواژه را وارد کنید."
+    assessment.utf8Length < Vlt1PasswordPolicy.MIN_UTF8_BYTES ->
+        "گذرواژه باید دست‌کم ${Vlt1PasswordPolicy.MIN_UTF8_BYTES} بایت UTF-8 باشد."
+    assessment.utf8Length > Vlt1PasswordPolicy.MAX_UTF8_BYTES ->
+        "گذرواژه از حد مجاز طولانی‌تر است."
+    else -> "گذرواژه معتبر نیست."
 }
 
 private fun formatJalaliDate(timestamp: Long, pattern: String): String {
@@ -1584,37 +1734,59 @@ private fun formatJalaliDate(timestamp: Long, pattern: String): String {
 private fun formatOperationDuration(startedAt: Long, finishedAt: Long): String {
     val totalSeconds = ((finishedAt - startedAt).coerceAtLeast(0L)) / 1_000L
     return when {
-        totalSeconds < 60L -> "$totalSeconds sec"
-        totalSeconds < 3_600L -> "${totalSeconds / 60L} min ${totalSeconds % 60L} sec"
-        else -> "${totalSeconds / 3_600L} hr ${(totalSeconds % 3_600L) / 60L} min"
+        totalSeconds < 60L -> "$totalSeconds ثانیه"
+        totalSeconds < 3_600L -> "${totalSeconds / 60L} دقیقه و ${totalSeconds % 60L} ثانیه"
+        else -> "${totalSeconds / 3_600L} ساعت و ${(totalSeconds % 3_600L) / 60L} دقیقه"
     }
 }
 
 private fun operationStatusLabel(status: OperationStatus): String = when (status) {
-    OperationStatus.COMPLETED -> "Completed"
-    OperationStatus.RECOVERY_REQUIRED -> "Needs recovery"
-    OperationStatus.ENCRYPTION_FAILED_RETRYABLE -> "Encryption can be retried"
-    OperationStatus.DECRYPTION_FAILED_RETRYABLE -> "Decryption can be retried"
-    OperationStatus.SOURCE_DELETE_REQUESTED -> "Original file deletion needs recovery"
-    OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE -> "Source cleanup can be retried"
-    OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> "Encrypted source cleanup can be retried"
-    else -> status.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+    OperationStatus.PENDING -> "در انتظار"
+    OperationStatus.ENCRYPTING -> "در حال رمزگذاری"
+    OperationStatus.OUTPUT_VERIFIED -> "خروجی تأیید شد"
+    OperationStatus.SOURCE_DELETE_REQUESTED -> "حذف فایل اصلی در انتظار"
+    OperationStatus.SOURCE_REMOVED -> "فایل اصلی حذف شد"
+    OperationStatus.DECRYPTING -> "در حال رمزگشایی"
+    OperationStatus.RESTORED_OUTPUT_VERIFIED -> "فایل بازیابی‌شده تأیید شد"
+    OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED -> "حذف نسخه رمزگذاری‌شده در انتظار"
+    OperationStatus.ENCRYPTED_SOURCE_REMOVED -> "نسخه رمزگذاری‌شده حذف شد"
+    OperationStatus.COMPLETED -> "تکمیل‌شده"
+    OperationStatus.ENCRYPTION_FAILED_RETRYABLE -> "رمزگذاری ناموفق؛ امکان تلاش دوباره"
+    OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE -> "پاک‌سازی فایل مبدأ قابل تکرار است"
+    OperationStatus.DECRYPTION_FAILED_RETRYABLE -> "رمزگشایی ناموفق؛ امکان تلاش دوباره"
+    OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> "پاک‌سازی فایل رمزگذاری‌شده قابل تکرار است"
+    OperationStatus.RECOVERY_REQUIRED -> "نیازمند بازیابی"
+}
+
+private fun operationItemStatusLabel(status: OperationItemStatus): String = when (status) {
+    OperationItemStatus.PENDING -> "در انتظار"
+    OperationItemStatus.PROCESSING -> "در حال پردازش"
+    OperationItemStatus.OUTPUT_VERIFIED -> "خروجی تأیید شد"
+    OperationItemStatus.SOURCE_DELETE_REQUESTED -> "حذف فایل اصلی در انتظار"
+    OperationItemStatus.SOURCE_REMOVED -> "فایل اصلی حذف شد"
+    OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE -> "پاک‌سازی فایل اصلی ناموفق"
+    OperationItemStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED -> "حذف نسخه رمزگذاری‌شده در انتظار"
+    OperationItemStatus.ENCRYPTED_SOURCE_REMOVED -> "نسخه رمزگذاری‌شده حذف شد"
+    OperationItemStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> "پاک‌سازی نسخه رمزگذاری‌شده ناموفق"
+    OperationItemStatus.COMPLETED -> "تکمیل‌شده"
+    OperationItemStatus.FAILED_RETRYABLE -> "ناموفق؛ قابل تکرار"
+    OperationItemStatus.RECOVERY_REQUIRED -> "نیازمند بازیابی"
 }
 
 private fun errorCodeDescription(code: String): String = when (code) {
-    "SOURCE_PERMISSION_DENIED" -> "Android no longer grants access to the selected source file. Select it again."
-    "INVALID_INPUT" -> "The selected file or supplied input did not pass validation."
-    "INSUFFICIENT_STORAGE" -> "Not enough free internal storage. Free up space and try again; your original file was not changed."
-    "STORAGE_IO_FAILED" -> "Android storage reported a read or write failure. Check available space and permissions."
-    "ENCRYPTION_OR_PUBLISH_FAILED" -> "Encryption or safe output publishing did not complete."
-    "INTERRUPTED_PENDING_OUTPUT_CLEANED" -> "The app stopped during an operation. Its owned temporary output was cleaned safely."
-    "RECOVERY_REQUIRED_OUTPUT_RECONCILED" -> "The pending output was reconciled. The operation can be retried."
-    else -> "This operation stopped before completion. Your original source was not intentionally modified."
+    "SOURCE_PERMISSION_DENIED" -> "اندروید دیگر به فایل انتخاب‌شده دسترسی نمی‌دهد. فایل را دوباره انتخاب کنید."
+    "INVALID_INPUT" -> "فایل انتخاب‌شده یا ورودی ارائه‌شده معتبر نیست."
+    "INSUFFICIENT_STORAGE" -> "فضای ذخیره‌سازی داخلی کافی نیست. فضا خالی کنید و دوباره تلاش کنید؛ فایل اصلی تغییر نکرده است."
+    "STORAGE_IO_FAILED" -> "ذخیره‌سازی اندروید هنگام خواندن یا نوشتن خطا داد. فضای خالی و مجوزها را بررسی کنید."
+    "ENCRYPTION_OR_PUBLISH_FAILED" -> "رمزگذاری یا ذخیره امن خروجی کامل نشد."
+    "INTERRUPTED_PENDING_OUTPUT_CLEANED" -> "برنامه هنگام عملیات متوقف شد. خروجی موقت متعلق به برنامه با ایمنی پاک‌سازی شد."
+    "RECOVERY_REQUIRED_OUTPUT_RECONCILED" -> "خروجی نیمه‌تمام بررسی شد. امکان تکرار عملیات وجود دارد."
+    else -> "این عملیات پیش از تکمیل متوقف شد. فایل اصلی عمداً تغییر داده نشده است."
 }
 
 private fun formatFileSize(bytes: Long): String {
-    if (bytes < 1024L) return "$bytes B"
-    val units = listOf("KB", "MB", "GB", "TB")
+    if (bytes < 1024L) return "$bytes بایت"
+    val units = listOf("کیلوبایت", "مگابایت", "گیگابایت", "ترابایت")
     var value = bytes.toDouble()
     var unit = -1
     while (value >= 1024.0 && unit < units.lastIndex) {
@@ -1643,6 +1815,7 @@ private suspend fun reconcileDurableBatchQueues(
     val batches = batchQueueDao.observeOpenBatches().first()
 
     fun hasPersistedReadGrant(uri: Uri): Boolean {
+        if (privateVaultFile(context, uri) != null) return true
         val grants = runCatching {
             context.contentResolver.persistedUriPermissions.asSequence()
                 .filter { it.isReadPermission }
