@@ -46,6 +46,13 @@ class InterruptedLockRecoveryTest {
             recoveryFinished = true
             return finishResult
         }
+
+        override suspend fun finishUnjournaledOutputCleanup(
+            operationId: String, itemId: String, now: Long
+        ): Boolean {
+            unjournaledFinished = true
+            return finishResult
+        }
     }
 
     private class Gateway : PendingMediaStoreGateway {
