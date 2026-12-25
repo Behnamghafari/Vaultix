@@ -433,6 +433,57 @@ class VaultOperationRecoveryDaoTest {
         assertNull(dao.getOperation(operation.id))
     }
 
+    @Test
+    fun roomEnablesForeignKeysAndReportsNoIntegrityViolations() = runBlocking {
+        val foreignKeysEnabled = database.openHelper.writableDatabase
+            .query("PRAGMA foreign_keys").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                cursor.getInt(0) == 1
+            }
+        assertTrue(foreignKeysEnabled)
+
+        val violations = database.openHelper.writableDatabase
+            .query("PRAGMA foreign_key_check").use { cursor -> cursor.count }
+        assertEquals(0, violations)
+    }
+
+    @Test
+    fun roomCreatesAllJournalLookupIndexes() {
+        val expected = setOf(
+            "index_vault_operations_status",
+            "index_vault_operations_createdAtEpochMs",
+            "index_vault_operation_items_operationId",
+            "index_vault_operation_items_status"
+        )
+        val actual = database.openHelper.writableDatabase
+            .query("SELECT name FROM sqlite_master WHERE type = 'index'").use { cursor ->
+                buildSet {
+                    while (cursor.moveToNext()) add(cursor.getString(0))
+                }
+            }
+        assertTrue(actual.containsAll(expected))
+    }
+
+    @Test
+    fun enumConvertersPersistStableNamesForRecoveryStates() = runBlocking {
+        insert(OperationType.UNLOCK, OperationStatus.RECOVERY_REQUIRED, OperationItemStatus.RECOVERY_REQUIRED)
+        val rawOperation = database.openHelper.writableDatabase
+            .query("SELECT type, status FROM vault_operations WHERE id = ?", arrayOf(OPERATION_ID))
+            .use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                cursor.getString(0) to cursor.getString(1)
+            }
+        val rawItemStatus = database.openHelper.writableDatabase
+            .query("SELECT status FROM vault_operation_items WHERE id = ?", arrayOf(ITEM_ID))
+            .use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                cursor.getString(0)
+            }
+        assertEquals("UNLOCK", rawOperation.first)
+        assertEquals("RECOVERY_REQUIRED", rawOperation.second)
+        assertEquals("RECOVERY_REQUIRED", rawItemStatus)
+    }
+
     companion object {
         private const val OPERATION_ID = "room-recovery-operation"
         private const val ITEM_ID = "room-recovery-item"

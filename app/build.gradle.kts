@@ -41,10 +41,29 @@ android {
         systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     }
 
-    kapt {
-        correctErrorTypes = true
-        arguments {
-            arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Keep KAPT configuration at project scope so Room's compiler receives schema export arguments.
+kapt {
+    correctErrorTypes = true
+    arguments {
+        arg("room.schemaLocation", "$projectDir/schemas")
+    }
+}
+
+// Fail CI if Room stops exporting its versioned schema or required journal tables.
+tasks.register("verifyRoomSchemaExport") {
+    dependsOn("kaptReleaseKotlin")
+    doLast {
+        val schemaRoot = file("$projectDir/schemas")
+        val schemaFiles = fileTree(schemaRoot).matching { include("**/*.json") }.files
+        val versionOne = schemaFiles.filter { it.name == "1.json" }
+        check(versionOne.size == 1) {
+            "Expected exactly one exported Room schema version 1 JSON under app/schemas; found: ${schemaFiles.map { it.relativeTo(projectDir) }}"
+        }
+        val schemaText = versionOne.single().readText()
+        check(schemaText.contains("vault_operations") && schemaText.contains("vault_operation_items")) {
+            "Exported Room schema is missing required operation journal tables"
         }
     }
 }

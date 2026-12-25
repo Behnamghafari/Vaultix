@@ -57,7 +57,7 @@ jobs:
           fi
 
       - name: Run release unit tests
-        run: gradle --no-daemon :app:testReleaseUnitTest
+        run: gradle --no-daemon :app:verifyRoomSchemaExport :app:testReleaseUnitTest
 
       - name: Save Robolectric runtime cache
         if: always() && steps.robolectric-cache.outputs.cache-hit != 'true'
