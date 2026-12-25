@@ -33,7 +33,11 @@ class OpenDocumentWithWriteAccess : ActivityResultContract<Array<String>, Uri?>(
 
     override fun createIntent(context: Context, input: Array<String>): Intent =
         delegate.createIntent(context, input).apply {
-            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
         }
 
     override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
