@@ -32,13 +32,19 @@ class Argon2idKeyDeriver(
         require(parallelism in Vlt1Header.MIN_PARALLELISM..Vlt1Header.MAX_PARALLELISM)
 
         kdfPermit.acquire()
-        val passwordBuffer = ByteBuffer.allocateDirect(passwordUtf8.size)
-        val saltBuffer = ByteBuffer.allocateDirect(salt.size)
+        var passwordBuffer: ByteBuffer? = null
+        var saltBuffer: ByteBuffer? = null
         var rawKey: ByteBuffer? = null
         var encoded: ByteBuffer? = null
         try {
-            passwordBuffer.put(passwordUtf8).position(0)
-            saltBuffer.put(salt).position(0)
+            // Allocate only after entering the protected region: even an allocation
+            // failure must wipe anything already allocated and release the KDF permit.
+            val passwordInput = ByteBuffer.allocateDirect(passwordUtf8.size)
+            passwordBuffer = passwordInput
+            val saltInput = ByteBuffer.allocateDirect(salt.size)
+            saltBuffer = saltInput
+            passwordInput.put(passwordUtf8).position(0)
+            saltInput.put(salt).position(0)
 
             val result = argon2Provider().hash(
                 mode = Argon2Mode.ARGON2_ID,
@@ -57,8 +63,8 @@ class Argon2idKeyDeriver(
             keyBuffer.duplicate().apply { position(0) }.get(key)
             return key
         } finally {
-            wipe(passwordBuffer)
-            wipe(saltBuffer)
+            passwordBuffer?.let(::wipe)
+            saltBuffer?.let(::wipe)
             rawKey?.let(::wipe)
             encoded?.let(::wipe)
             kdfPermit.release()

@@ -61,9 +61,12 @@ object Vlt1AesGcm {
         require(fixedHeader.size == Vlt1Header.FIXED_SIZE)
         require(metadataCiphertextIncludingTag.size in TAG_SIZE_BYTES..(64 * 1024))
         require(exactRecordHeader.size == RECORD_HEADER_SIZE)
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(fixedHeader + metadataCiphertextIncludingTag)
-        return digest + exactRecordHeader
+        // Stream the two inputs into the digest instead of allocating a third
+        // concatenated array containing the encrypted metadata.
+        val messageDigest = MessageDigest.getInstance("SHA-256")
+        messageDigest.update(fixedHeader)
+        messageDigest.update(metadataCiphertextIncludingTag)
+        return messageDigest.digest() + exactRecordHeader
     }
 
     fun encrypt(key: ByteArray, nonce: ByteArray, aad: ByteArray, plaintext: ByteArray): ByteArray =

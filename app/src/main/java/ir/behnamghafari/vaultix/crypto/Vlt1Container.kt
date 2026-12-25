@@ -206,6 +206,7 @@ class Vlt1Container(
         val key = keyDeriver.derive(
             passwordUtf8, header.salt, header.memoryKiB, header.iterations, header.parallelism
         )
+        var metadataCipherForCleanup: ByteArray? = null
         try {
             val fixedHeader = header.encode()
             val metadataLength = metadataPlain.size + Vlt1AesGcm.TAG_SIZE_BYTES
@@ -213,6 +214,7 @@ class Vlt1Container(
                 key, Vlt1AesGcm.metadataNonce(header.noncePrefix),
                 Vlt1AesGcm.metadataAad(fixedHeader, metadataLength), metadataPlain
             )
+            metadataCipherForCleanup = metadataCipher
             val digest = MessageDigest.getInstance("SHA-256")
             var totalBytes = 0L
             var nextIndex = 0L
@@ -287,6 +289,7 @@ class Vlt1Container(
         } finally {
             key.fill(0)
             metadataPlain.fill(0)
+            metadataCipherForCleanup?.fill(0)
         }
     }
 
@@ -321,10 +324,13 @@ class Vlt1Container(
         }
         val tempPlain = File(privateTempDirectory, "vaultix-${UUID.randomUUID()}.tmp")
         var key: ByteArray? = null
+        var fixedHeaderForCleanup: ByteArray? = null
+        var metadataCipherForCleanup: ByteArray? = null
         try {
             val metadata: Vlt1Metadata
             DataInputStream(BufferedInputStream(encryptedInput)).use { input ->
                     val fixedHeader = ByteArray(Vlt1Header.FIXED_SIZE)
+                    fixedHeaderForCleanup = fixedHeader
                     input.readFully(fixedHeader)
                     val header = Vlt1Header.decode(fixedHeader)
                     val metadataLength = input.readInt()
@@ -332,6 +338,7 @@ class Vlt1Container(
                         "Invalid VLT1 metadata ciphertext length"
                     }
                     val metadataCipher = ByteArray(metadataLength)
+                    metadataCipherForCleanup = metadataCipher
                     input.readFully(metadataCipher)
 
                     key = keyDeriver.derive(
@@ -357,12 +364,14 @@ class Vlt1Container(
                             while (true) {
                                 val recordHeader = ByteArray(Vlt1AesGcm.RECORD_HEADER_SIZE)
                                 input.readFully(recordHeader)
-                                val parsed = parseRecordHeader(recordHeader)
-                                require(parsed.index == expectedIndex) { "Non-sequential VLT1 record index" }
-                                Vlt1RecordIndexPolicy.requireWireRecordIndex(parsed.index)
-                                val nonce = Vlt1AesGcm.payloadNonce(header.noncePrefix, parsed.index)
-                                val aad = Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader)
-                                when (parsed.flags) {
+                                try {
+                                    val parsed = parseRecordHeader(recordHeader)
+                                    require(parsed.index == expectedIndex) { "Non-sequential VLT1 record index" }
+                                    Vlt1RecordIndexPolicy.requireWireRecordIndex(parsed.index)
+                                    val nonce = Vlt1AesGcm.payloadNonce(header.noncePrefix, parsed.index)
+                                    val aad = Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader)
+                                    try {
+                                        when (parsed.flags) {
                                     FLAG_DATA -> {
                                         Vlt1RecordIndexPolicy.requireDataIndex(parsed.index)
                                         require(previousDataLength == null || previousDataLength == header.chunkSize) {
@@ -405,7 +414,14 @@ class Vlt1Container(
                                         fileOut.fd.sync()
                                         return VerifiedVlt1Plaintext(tempPlain, metadata)
                                     }
-                                    else -> throw IllegalArgumentException("Unknown VLT1 record flags")
+                                            else -> throw IllegalArgumentException("Unknown VLT1 record flags")
+                                        }
+                                    } finally {
+                                        nonce.fill(0)
+                                        aad.fill(0)
+                                    }
+                                } finally {
+                                    recordHeader.fill(0)
                                 }
                             }
                         }
@@ -417,6 +433,8 @@ class Vlt1Container(
             throw failure
         } finally {
             key?.fill(0)
+            fixedHeaderForCleanup?.fill(0)
+            metadataCipherForCleanup?.fill(0)
         }
     }
 
@@ -470,10 +488,14 @@ class Vlt1Container(
         val digest = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { input ->
             val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (count > 0) digest.update(buffer, 0, count)
+            try {
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) digest.update(buffer, 0, count)
+                }
+            } finally {
+                buffer.fill(0)
             }
         }
         return digest.digest()
