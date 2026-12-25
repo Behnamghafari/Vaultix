@@ -134,15 +134,15 @@ class Vlt1HeaderTest {
     @Test
     fun encodesIntegerHeaderFieldsInBigEndianWireOrder() {
         val header = sample().copy(
-            memoryKiB = 0x01020304,
-            iterations = 0x05060708,
+            memoryKiB = 0x00010000,
+            iterations = 0x00000003,
             parallelism = 0x00000002,
             chunkSize = 0x00010000
         )
         val encoded = header.encode()
 
-        assertArrayEquals(byteArrayOf(1, 2, 3, 4), encoded.copyOfRange(12, 16))
-        assertArrayEquals(byteArrayOf(5, 6, 7, 8), encoded.copyOfRange(16, 20))
+        assertArrayEquals(byteArrayOf(0, 1, 0, 0), encoded.copyOfRange(12, 16))
+        assertArrayEquals(byteArrayOf(0, 0, 0, 3), encoded.copyOfRange(16, 20))
         assertArrayEquals(byteArrayOf(0, 0, 0, 2), encoded.copyOfRange(20, 24))
         assertArrayEquals(byteArrayOf(0, 1, 0, 0), encoded.copyOfRange(24, 28))
     }
