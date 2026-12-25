@@ -64,7 +64,9 @@ class VaultOperationCoordinator(
 
     suspend fun encryptSelectedDocument(
         sourceUri: Uri,
-        passwordUtf8: ByteArray
+        passwordUtf8: ByteArray,
+        operationIdOverride: String? = null,
+        operationItemIdOverride: String? = null
     ): EncryptedOperationResult = withContext(Dispatchers.IO) {
         require(MediaStoreInputPolicy.isValidContentUri(sourceUri.toString())) {
             "A valid content URI from the Android document picker is required"
@@ -78,8 +80,8 @@ class VaultOperationCoordinator(
         }
 
         val now = System.currentTimeMillis()
-        val operationId = UUID.randomUUID().toString()
-        val itemId = UUID.randomUUID().toString()
+        val operationId = OperationIdentityPolicy.resolve(operationIdOverride)
+        val itemId = OperationIdentityPolicy.resolve(operationItemIdOverride)
         val operation = VaultOperationEntity(
             id = operationId,
             type = OperationType.LOCK,
@@ -189,7 +191,9 @@ class VaultOperationCoordinator(
 
     suspend fun decryptSelectedDocument(
         sourceUri: Uri,
-        passwordUtf8: ByteArray
+        passwordUtf8: ByteArray,
+        operationIdOverride: String? = null,
+        operationItemIdOverride: String? = null
     ): DecryptedOperationResult = withContext(Dispatchers.IO) {
         require(MediaStoreInputPolicy.isValidContentUri(sourceUri.toString())) {
             "A valid content URI from the Android document picker is required"
@@ -203,8 +207,8 @@ class VaultOperationCoordinator(
         }
 
         val now = System.currentTimeMillis()
-        val operationId = UUID.randomUUID().toString()
-        val itemId = UUID.randomUUID().toString()
+        val operationId = OperationIdentityPolicy.resolve(operationIdOverride)
+        val itemId = OperationIdentityPolicy.resolve(operationItemIdOverride)
         val operation = VaultOperationEntity(
             id = operationId,
             type = OperationType.UNLOCK,
