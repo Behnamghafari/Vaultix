@@ -53,10 +53,12 @@ class VaultOperationCoordinator(
         context.packageName
     ),
     private val sourceDeletionEnabled: Boolean = false,
-    private val sourceDeleter: SafSourceDocumentDeleter = ContentResolverSafSourceDeleter(
-        contentResolver,
-        ContentResolverStorageAccess(contentResolver)
-    )::deleteExactDocument
+    private val sourceDeleter: SafSourceDocumentDeleter = SafSourceDocumentDeleter { uri ->
+        ContentResolverSafSourceDeleter(
+            contentResolver,
+            ContentResolverStorageAccess(contentResolver)
+        ).deleteExactDocument(uri)
+    }
 ) {
     private val appContext = context.applicationContext
     private val sourceStager = ContentResolverPrivateSourceStager(contentResolver)
