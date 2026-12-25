@@ -1,0 +1,154 @@
+package ir.behnamghafari.vaultix.data
+
+import androidx.room.Room
+import ir.behnamghafari.vaultix.operations.OperationItemStatus
+import ir.behnamghafari.vaultix.operations.OperationStatus
+import ir.behnamghafari.vaultix.operations.OperationType
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+@RunWith(RobolectricTestRunner::class)
+class VaultOperationRecoveryDaoTest {
+    private lateinit var database: VaultixDatabase
+    private lateinit var dao: VaultOperationDao
+
+    @Before
+    fun createDatabase() {
+        database = Room.inMemoryDatabaseBuilder(
+            RuntimeEnvironment.getApplication(),
+            VaultixDatabase::class.java
+        ).allowMainThreadQueries().build()
+        dao = database.vaultOperationDao()
+    }
+
+    @After
+    fun closeDatabase() {
+        database.close()
+    }
+
+    private suspend fun insert(
+        type: OperationType,
+        operationStatus: OperationStatus,
+        itemStatus: OperationItemStatus,
+        outputUri: String = OUTPUT_URI
+    ) {
+        dao.insertOperationWithItems(
+            VaultOperationEntity(
+                id = OPERATION_ID,
+                type = type,
+                status = operationStatus,
+                createdAtEpochMs = 1L,
+                updatedAtEpochMs = 2L
+            ),
+            listOf(
+                VaultOperationItemEntity(
+                    id = ITEM_ID,
+                    operationId = OPERATION_ID,
+                    sourceUri = "content://source/document",
+                    outputUri = outputUri,
+                    originalDisplayName = "document.bin",
+                    mimeType = "application/octet-stream",
+                    expectedSizeBytes = 12L,
+                    status = itemStatus,
+                    createdAtEpochMs = 1L,
+                    updatedAtEpochMs = 2L
+                )
+            )
+        )
+    }
+
+    @Test
+    fun pendingLockCleanupAtomicallyClearsExactUriAndMakesBothRowsRetryable() = runBlocking {
+        insert(OperationType.LOCK, OperationStatus.ENCRYPTING, OperationItemStatus.PROCESSING)
+
+        assertTrue(dao.finishPendingLockCleanup(OPERATION_ID, ITEM_ID, OUTPUT_URI, 99L))
+
+        val operation = dao.getOperation(OPERATION_ID)!!
+        val item = dao.getItem(ITEM_ID)!!
+        assertEquals(OperationStatus.ENCRYPTION_FAILED_RETRYABLE, operation.status)
+        assertEquals(OperationItemStatus.FAILED_RETRYABLE, item.status)
+        assertNull(item.outputUri)
+        assertEquals("INTERRUPTED_PENDING_OUTPUT_CLEANED", operation.errorCode)
+        assertEquals("INTERRUPTED_PENDING_OUTPUT_CLEANED", item.errorCode)
+    }
+
+    @Test
+    fun recoveryRequiredUnlockCleanupAtomicallyClearsExactUriAndMakesBothRowsRetryable() = runBlocking {
+        insert(
+            OperationType.UNLOCK,
+            OperationStatus.RECOVERY_REQUIRED,
+            OperationItemStatus.RECOVERY_REQUIRED
+        )
+
+        assertTrue(dao.finishRecoveryRequiredUnlockCleanup(OPERATION_ID, ITEM_ID, OUTPUT_URI, 100L))
+
+        val operation = dao.getOperation(OPERATION_ID)!!
+        val item = dao.getItem(ITEM_ID)!!
+        assertEquals(OperationStatus.DECRYPTION_FAILED_RETRYABLE, operation.status)
+        assertEquals(OperationItemStatus.FAILED_RETRYABLE, item.status)
+        assertNull(item.outputUri)
+        assertEquals("RECOVERY_REQUIRED_OUTPUT_RECONCILED", operation.errorCode)
+        assertEquals("RECOVERY_REQUIRED_OUTPUT_RECONCILED", item.errorCode)
+    }
+
+    @Test
+    fun pendingUnlockCleanupRejectsDifferentUriWithoutChangingAnyRow() = runBlocking {
+        insert(OperationType.UNLOCK, OperationStatus.DECRYPTING, OperationItemStatus.PROCESSING)
+
+        assertFalse(
+            dao.finishPendingUnlockCleanup(OPERATION_ID, ITEM_ID, "content://media/wrong", 101L)
+        )
+
+        assertEquals(OperationStatus.DECRYPTING, dao.getOperation(OPERATION_ID)!!.status)
+        val item = dao.getItem(ITEM_ID)!!
+        assertEquals(OperationItemStatus.PROCESSING, item.status)
+        assertEquals(OUTPUT_URI, item.outputUri)
+    }
+
+    @Test
+    fun pendingLockCleanupRejectsMismatchedOperationAndItemStatesWithoutPartialWrites() = runBlocking {
+        insert(
+            OperationType.LOCK,
+            OperationStatus.ENCRYPTING,
+            OperationItemStatus.RECOVERY_REQUIRED
+        )
+
+        assertFalse(dao.finishPendingLockCleanup(OPERATION_ID, ITEM_ID, OUTPUT_URI, 102L))
+
+        assertEquals(OperationStatus.ENCRYPTING, dao.getOperation(OPERATION_ID)!!.status)
+        val item = dao.getItem(ITEM_ID)!!
+        assertEquals(OperationItemStatus.RECOVERY_REQUIRED, item.status)
+        assertEquals(OUTPUT_URI, item.outputUri)
+    }
+
+    @Test
+    fun recoveryRequiredLockCleanupRejectsWrongOperationTypeWithoutClearingUri() = runBlocking {
+        insert(
+            OperationType.UNLOCK,
+            OperationStatus.RECOVERY_REQUIRED,
+            OperationItemStatus.RECOVERY_REQUIRED
+        )
+
+        assertFalse(
+            dao.finishRecoveryRequiredLockCleanup(OPERATION_ID, ITEM_ID, OUTPUT_URI, 103L)
+        )
+
+        assertEquals(OperationStatus.RECOVERY_REQUIRED, dao.getOperation(OPERATION_ID)!!.status)
+        assertEquals(OUTPUT_URI, dao.getItem(ITEM_ID)!!.outputUri)
+    }
+
+    companion object {
+        private const val OPERATION_ID = "room-recovery-operation"
+        private const val ITEM_ID = "room-recovery-item"
+        private const val OUTPUT_URI = "content://media/external/file/9001"
+    }
+}
