@@ -188,12 +188,23 @@ private fun VaultixHome() {
 
     fun retainReadPermission(uri: Uri?): SelectedDocument? {
         if (uri == null) return null
-        val persisted = runCatching {
+        runCatching {
             context.contentResolver.takePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
-        }.isSuccess
+        }
+        val persistedReadUris = runCatching {
+            context.contentResolver.persistedUriPermissions
+                .asSequence()
+                .filter { it.isReadPermission }
+                .map { it.uri.toString() }
+                .toSet()
+        }.getOrDefault(emptySet())
+        val persisted = PersistedUriGrantPolicy.isReadGrantPersisted(
+            uri.toString(),
+            persistedReadUris
+        )
         return SelectedDocument(uri, persisted)
     }
 
