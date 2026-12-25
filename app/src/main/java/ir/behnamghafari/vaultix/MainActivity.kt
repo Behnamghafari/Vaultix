@@ -1373,7 +1373,6 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
     val needsAttention = operation.status == OperationStatus.RECOVERY_REQUIRED ||
         operation.status == OperationStatus.ENCRYPTION_FAILED_RETRYABLE ||
         operation.status == OperationStatus.DECRYPTION_FAILED_RETRYABLE ||
-        operation.status == OperationStatus.SOURCE_DELETE_REQUESTED ||
         operation.status == OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE ||
         operation.status == OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
     val statusColor = when {
@@ -1461,7 +1460,7 @@ private fun OperationDetailsDialog(
                 }
                 if (canRecoverSourceDeletion) {
                     Text(
-                        "The encrypted output will be authenticated again before Vaultix attempts to delete the exact original file. Encryption will not be repeated.",
+                        "Vaultix will authenticate the saved encrypted output again before attempting deletion of the exact original file. Encryption will not be repeated.",
                         color = VaultMuted,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
@@ -1526,7 +1525,7 @@ private fun OperationDetailsDialog(
                             }
                         }
                     ) {
-                        Text("VERIFY & RESUME")
+                        Text(if (recoveryInProgress) "VERIFYING…" else "VERIFY & RESUME")
                     }
                 }
                 TextButton(onClick = onDismiss) { Text("CLOSE") }
@@ -1703,3 +1702,27 @@ private suspend fun reconcileDurableBatchQueues(
         val reconciledItems = batchQueueDao.getItems(batch.id)
         reviewItems += reconciledItems.count { it.status == BatchQueueItemStatus.NEEDS_REVIEW }
         permissionItems += reconciledItems.count { it.status == BatchQueueItemStatus.NEEDS_PERMISSION }
+        val finalStatus = when {
+            reconciledItems.any {
+                it.status == BatchQueueItemStatus.QUEUED ||
+                    it.status == BatchQueueItemStatus.PROCESSING
+            } -> BatchQueueStatus.PAUSED_NEEDS_PASSWORD
+            reconciledItems.any {
+                it.status == BatchQueueItemStatus.NEEDS_PERMISSION ||
+                    it.status == BatchQueueItemStatus.NEEDS_REVIEW ||
+                    it.status == BatchQueueItemStatus.FAILED
+            } -> BatchQueueStatus.NEEDS_ATTENTION
+            reconciledItems.isNotEmpty() && reconciledItems.all {
+                it.status == BatchQueueItemStatus.COMPLETED
+            } -> BatchQueueStatus.COMPLETED
+            else -> BatchQueueStatus.NEEDS_ATTENTION
+        }
+        if (batchStatus != finalStatus) {
+            batchQueueDao.compareAndSetBatchStatus(
+                batch.id, batchStatus, finalStatus, System.currentTimeMillis()
+            )
+        }
+    }
+
+    return BatchQueueRecoverySummary(reviewItems, permissionItems)
+}
