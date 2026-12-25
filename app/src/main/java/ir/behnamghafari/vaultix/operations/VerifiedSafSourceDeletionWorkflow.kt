@@ -36,14 +36,28 @@ class VerifiedSafSourceDeletionWorkflow(
             item.sourceUri != expectedSourceUri || item.outputUri.isNullOrBlank()
         ) return VerifiedSafDeletionOutcome(VerifiedSafDeletionState.SOURCE_URI_MISMATCH)
 
-        if (!dao.markLockOutputVerified(operationId, itemId, now())) {
-            return VerifiedSafDeletionOutcome(VerifiedSafDeletionState.JOURNAL_REJECTED)
+        when {
+            operation.status == OperationStatus.ENCRYPTING &&
+                item.status == OperationItemStatus.PROCESSING -> {
+                if (!dao.markLockOutputVerified(operationId, itemId, now())) {
+                    return VerifiedSafDeletionOutcome(VerifiedSafDeletionState.JOURNAL_REJECTED)
+                }
+            }
+            operation.status == OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE &&
+                item.status == OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE -> Unit
+            else -> return VerifiedSafDeletionOutcome(VerifiedSafDeletionState.JOURNAL_REJECTED)
         }
         if (!dao.requestSourceDeletion(operationId, itemId, now())) {
             return VerifiedSafDeletionOutcome(VerifiedSafDeletionState.JOURNAL_REJECTED)
         }
 
-        val result = deleter.deleteExactDocument(expectedSourceUri)
+        val result = try {
+            deleter.deleteExactDocument(expectedSourceUri)
+        } catch (_: SecurityException) {
+            SafSourceDeletionResult.PERMISSION_REVOKED
+        } catch (_: RuntimeException) {
+            SafSourceDeletionResult.PROVIDER_UNAVAILABLE
+        }
         return when (result) {
             SafSourceDeletionResult.DELETED, SafSourceDeletionResult.SOURCE_MISSING -> {
                 if (!dao.markSourceRemoved(operationId, itemId, now()) ||

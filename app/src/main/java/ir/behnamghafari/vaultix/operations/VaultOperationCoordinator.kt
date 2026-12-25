@@ -39,9 +39,9 @@ data class EncryptedOperationResult(
  * Coordinates one non-destructive SAF-to-MediaStore encryption operation.
  *
  * The source is copied into private storage, encrypted and read-back authenticated,
- * then published through a journaled pending MediaStore row. The original source is
- * never deleted. If a failure occurs after the output URI has been journaled, the
- * operation is marked RECOVERY_REQUIRED instead of being advertised as safely retryable.
+ * then published through a journaled pending MediaStore row. Source deletion remains
+ * disabled by default until real-device provider validation is complete. When explicitly
+ * enabled, deletion is gated by the verified-output journal and exact SAF preflight.
  */
 class VaultOperationCoordinator(
     context: Context,

@@ -110,4 +110,49 @@ class VerifiedSafSourceDeletionWorkflowTest {
         assertEquals(VerifiedSafDeletionState.SOURCE_ALREADY_MISSING, result.state)
         assertEquals(OperationStatus.COMPLETED, dao.getOperation("op")!!.status)
     }
+
+    @Test fun retryAfterDeleteFailureDoesNotRepeatEncryptionOrVerification() = runBlocking {
+        insert()
+        var attempts = 0
+        val workflow = VerifiedSafSourceDeletionWorkflow(
+            dao, SafSourceDocumentDeleter {
+                attempts++
+                if (attempts == 1) SafSourceDeletionResult.PROVIDER_REJECTED
+                else SafSourceDeletionResult.DELETED
+            }, now = { 2L }
+        )
+
+        val first = workflow.deleteAfterVerifiedPublication("op", "item", source)
+        assertEquals(VerifiedSafDeletionState.SOURCE_RETAINED_RETRYABLE, first.state)
+        assertEquals(OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE, dao.getOperation("op")!!.status)
+
+        val second = workflow.deleteAfterVerifiedPublication("op", "item", source)
+        assertEquals(VerifiedSafDeletionState.COMPLETED, second.state)
+        assertEquals(2, attempts)
+        assertEquals(OperationStatus.COMPLETED, dao.getOperation("op")!!.status)
+    }
+
+    @Test fun unlockJournalCannotEnterLockSourceDeletionWorkflow() = runBlocking {
+        dao.insertOperationWithItems(
+            VaultOperationEntity("op", OperationType.UNLOCK, OperationStatus.DECRYPTING, 1L, 1L),
+            listOf(VaultOperationItemEntity(
+                id = "item", operationId = "op", sourceUri = source, outputUri = output,
+                originalDisplayName = "source.vlt", mimeType = "application/octet-stream",
+                expectedSizeBytes = 10L, status = OperationItemStatus.PROCESSING,
+                createdAtEpochMs = 1L, updatedAtEpochMs = 1L
+            ))
+        )
+        var called = false
+        val workflow = VerifiedSafSourceDeletionWorkflow(
+            dao, SafSourceDocumentDeleter { called = true; SafSourceDeletionResult.DELETED },
+            now = { 2L }
+        )
+
+        val result = workflow.deleteAfterVerifiedPublication("op", "item", source)
+
+        assertEquals(VerifiedSafDeletionState.SOURCE_URI_MISMATCH, result.state)
+        assertFalse(called)
+        assertEquals(OperationStatus.DECRYPTING, dao.getOperation("op")!!.status)
+    }
+
 }
