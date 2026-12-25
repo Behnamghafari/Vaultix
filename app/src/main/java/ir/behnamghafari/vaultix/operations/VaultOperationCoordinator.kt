@@ -12,6 +12,8 @@ import ir.behnamghafari.vaultix.data.VaultOperationItemEntity
 import ir.behnamghafari.vaultix.data.pendingMediaStoreUriRecorder
 import ir.behnamghafari.vaultix.storage.ContentResolverPendingMediaStoreGateway
 import ir.behnamghafari.vaultix.storage.ContentResolverPrivateSourceStager
+import ir.behnamghafari.vaultix.storage.ContentResolverSafSourceDeleter
+import ir.behnamghafari.vaultix.storage.ContentResolverStorageAccess
 import ir.behnamghafari.vaultix.storage.JournaledMediaStorePendingOutputPublisher
 import ir.behnamghafari.vaultix.storage.JournaledMediaStorePlaintextPublisher
 import ir.behnamghafari.vaultix.storage.PendingMediaStoreGateway
@@ -29,7 +31,8 @@ data class EncryptedOperationResult(
     val operationId: String,
     val itemId: String,
     val outputUri: String,
-    val outputDisplayName: String
+    val outputDisplayName: String,
+    val sourceDeletionOutcome: VerifiedSafDeletionOutcome? = null
 )
 
 /**
@@ -48,7 +51,12 @@ class VaultOperationCoordinator(
     private val gateway: PendingMediaStoreGateway = ContentResolverPendingMediaStoreGateway(
         contentResolver,
         context.packageName
-    )
+    ),
+    private val sourceDeletionEnabled: Boolean = false,
+    private val sourceDeleter: SafSourceDocumentDeleter = ContentResolverSafSourceDeleter(
+        contentResolver,
+        ContentResolverStorageAccess(contentResolver)
+    )::deleteExactDocument
 ) {
     private val appContext = context.applicationContext
     private val sourceStager = ContentResolverPrivateSourceStager(contentResolver)
@@ -56,6 +64,7 @@ class VaultOperationCoordinator(
     private val plaintextPublisher = JournaledMediaStorePlaintextPublisher(gateway) { uri ->
         contentResolver.openInputStream(Uri.parse(uri))
     }
+    private val sourceDeletionWorkflow = VerifiedSafSourceDeletionWorkflow(dao, sourceDeleter)
     private val outputVerifier = Vlt1ContentResolverOutputVerifier(
         contentResolver,
         container,
@@ -152,19 +161,29 @@ class VaultOperationCoordinator(
                 }
             )
 
-            check(
-                dao.completeLockOperation(
+            val deletionOutcome = if (sourceDeletionEnabled) {
+                sourceDeletionWorkflow.deleteAfterVerifiedPublication(
                     operationId = operationId,
                     itemId = itemId,
-                    now = System.currentTimeMillis()
+                    expectedSourceUri = sourceUri.toString()
                 )
-            ) { "The verified encryption operation could not be completed" }
+            } else {
+                check(
+                    dao.completeLockOperation(
+                        operationId = operationId,
+                        itemId = itemId,
+                        now = System.currentTimeMillis()
+                    )
+                ) { "The verified encryption operation could not be completed" }
+                null
+            }
 
             EncryptedOperationResult(
                 operationId = operationId,
                 itemId = itemId,
                 outputUri = outputUri,
-                outputDisplayName = outputName
+                outputDisplayName = outputName,
+                sourceDeletionOutcome = deletionOutcome
             )
         } catch (failure: Throwable) {
             if (operationStarted) {
