@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -276,7 +277,7 @@ private fun VaultixHome() {
 
 
     val decryptPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
+        contract = OpenMultipleDocumentsWithWriteAccess()
     ) { uris ->
         selectedForDecryption = uris.mapNotNull(::retainReadPermission)
         if (selectedForDecryption.isNotEmpty()) {
