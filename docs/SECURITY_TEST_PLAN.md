@@ -39,6 +39,9 @@ These tests are release blockers for the cryptographic core. Unit tests must run
 - Reconciliation handles source-only, output-only, both-present, missing-both, and mismatched-output states conservatively.
 
 ## Android integration
+- SAF source deletion requires a fresh exact-document inspection, persisted read/write grants, a regular-file MIME classification, and provider delete support.
+- SAF deletion rejection, permission revocation, provider failure, and missing-source races preserve the verified encrypted output and report cleanup as incomplete.
+- Never treat a write grant alone as proof that a document can be deleted.
 - SAF providers with and without rename/delete support.
 - Persistable URI permission revoked before and during an operation.
 - MediaStore item deletion consent flow.

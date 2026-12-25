@@ -101,3 +101,8 @@ stops with an explicit insufficient-storage status, removes only its own partial
 private temp file, and leaves the selected source unchanged. Free-space checks are
 preflight safeguards, not a guarantee against another process consuming storage
 concurrently; all write and cleanup errors remain handled.
+
+
+## SAF source deletion preflight
+
+SAF source deletion is separate from output publication. A source is eligible only when a fresh inspection confirms an exact document URI (not a tree URI or arbitrary content URI), an existing regular file, persisted read and write grants, and the provider's delete capability flag. The app must recheck immediately before calling DocumentsContract.deleteDocument and handle provider rejection, permission revocation, missing documents, and provider failures. Eligibility is not proof of successful deletion. The encrypted output must already have been fully reopened and authenticated before a caller is allowed to request deletion; this preflight/deleter primitive is not yet wired to the operation coordinator, so current encryption continues to preserve the original source.

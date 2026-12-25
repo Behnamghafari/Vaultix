@@ -121,7 +121,9 @@ class ContentResolverStorageAccess(
                 sizeBytes = sizeBytes,
                 canRead = canRead,
                 canWrite = (flags?.and(DocumentsContract.Document.FLAG_SUPPORTS_WRITE) ?: 0) != 0,
-                canDelete = (flags?.and(DocumentsContract.Document.FLAG_SUPPORTS_DELETE) ?: 0) != 0,
+                canDelete = hasWriteGrant &&
+                    StorageQueryPlan.isDocumentUri(parsed.toString()) &&
+                    (flags?.and(DocumentsContract.Document.FLAG_SUPPORTS_DELETE) ?: 0) != 0,
                 hasPersistedReadPermission = hasReadGrant,
                 hasPersistedWritePermission = hasWriteGrant,
                 isDirectory = isDirectory,
