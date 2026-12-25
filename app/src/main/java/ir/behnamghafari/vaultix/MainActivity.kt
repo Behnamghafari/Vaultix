@@ -244,6 +244,7 @@ private fun VaultixHome() {
             }
         }.onSuccess { recoveryNotice = it }
             .onFailure {
+                if (it is CancellationException) throw it
                 recoveryNotice = "Startup cleanup or recovery could not be completed. Existing files were left untouched." to false
             }
     }
