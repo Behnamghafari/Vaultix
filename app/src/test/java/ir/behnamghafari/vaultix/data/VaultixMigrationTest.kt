@@ -69,7 +69,10 @@ class VaultixMigrationTest {
             VaultixDatabase::class.java,
             databaseName
         )
-            .addMigrations(VaultixMigrations.MIGRATION_1_2)
+            .addMigrations(
+                VaultixMigrations.MIGRATION_1_2,
+                VaultixMigrations.MIGRATION_2_3
+            )
             .allowMainThreadQueries()
             .build()
 
