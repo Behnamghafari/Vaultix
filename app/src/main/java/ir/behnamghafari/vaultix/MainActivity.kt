@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -117,6 +118,7 @@ private fun VaultixHome() {
     var completedResult by remember { mutableStateOf<EncryptedOperationResult?>(null) }
     var decryptedResult by remember { mutableStateOf<DecryptedOperationResult?>(null) }
     var recoveryNotice by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var selectedHistoryEntry by remember { mutableStateOf<VaultOperationWithItems?>(null) }
 
     val recentOperations by remember(coordinator) {
         VaultixDatabase.getInstance(context).vaultOperationDao().observeRecentOperations()
@@ -451,7 +453,7 @@ private fun VaultixHome() {
                 }
             }
 
-            OperationHistorySection(operations = recentOperations)
+            OperationHistorySection(operations = recentOperations, onSelectOperation = { selectedHistoryEntry = it })
 
             Text(
                 "SECURITY FIRST  •  BUILT FOR ANDROID",
@@ -464,6 +466,10 @@ private fun VaultixHome() {
         }
     }
 
+
+    selectedHistoryEntry?.let { entry ->
+        OperationDetailsDialog(entry = entry, onDismiss = { selectedHistoryEntry = null })
+    }
 
     if (showDecryptionDialog) {
         DecryptionPasswordDialog(
@@ -681,7 +687,7 @@ private fun ActionCard(
 }
 
 @Composable
-private fun OperationHistorySection(operations: List<VaultOperationWithItems>) {
+private fun OperationHistorySection(operations: List<VaultOperationWithItems>, onSelectOperation: (VaultOperationWithItems) -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = VaultPanel.copy(alpha = 0.72f),
@@ -707,7 +713,7 @@ private fun OperationHistorySection(operations: List<VaultOperationWithItems>) {
                 )
             } else {
                 operations.forEach { entry ->
-                    OperationHistoryItem(entry)
+                    OperationHistoryItem(entry, onClick = { onSelectOperation(entry) })
                 }
             }
         }
@@ -715,7 +721,7 @@ private fun OperationHistorySection(operations: List<VaultOperationWithItems>) {
 }
 
 @Composable
-private fun OperationHistoryItem(entry: VaultOperationWithItems) {
+private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> Unit) {
     val operation = entry.operation
     val isSuccess = operation.status == OperationStatus.COMPLETED
     val needsAttention = operation.status == OperationStatus.RECOVERY_REQUIRED ||
@@ -734,7 +740,10 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems) {
             .format(java.util.Date(operation.createdAtEpochMs))
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -747,7 +756,7 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems) {
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                operation.status.name.replace('_', ' '),
+                operationStatusLabel(operation.status),
                 color = statusColor,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold
@@ -757,5 +766,91 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems) {
             Text(item.originalDisplayName, color = VaultSilver, fontSize = 11.sp, maxLines = 1)
         }
         Text(date, color = VaultMuted, fontSize = 9.sp)
+        Text("Tap to view operation details", color = VaultBlue.copy(alpha = 0.75f), fontSize = 9.sp)
     }
+}
+
+@Composable
+private fun OperationDetailsDialog(entry: VaultOperationWithItems, onDismiss: () -> Unit) {
+    val operation = entry.operation
+    val created = remember(operation.createdAtEpochMs) {
+        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+            .format(java.util.Date(operation.createdAtEpochMs))
+    }
+    val updated = remember(operation.updatedAtEpochMs) {
+        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+            .format(java.util.Date(operation.updatedAtEpochMs))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (operation.type == OperationType.LOCK) "Encryption details" else "Decryption details", color = VaultSilver) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DetailLine("Status", operationStatusLabel(operation.status))
+                DetailLine("Created", created)
+                DetailLine("Last updated", updated)
+                DetailLine("Operation ID", operation.id)
+                operation.errorCode?.let { code ->
+                    DetailLine("Error code", code)
+                    Text(errorCodeDescription(code), color = Color(0xFFFFB4AB), fontSize = 11.sp, lineHeight = 16.sp)
+                }
+                entry.items.forEachIndexed { index, item ->
+                    if (entry.items.size > 1) Text("File ${index + 1}", color = VaultBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    DetailLine("File name", item.originalDisplayName)
+                    DetailLine("File status", item.status.name.replace('_', ' '))
+                    DetailLine("Type", item.mimeType ?: "Unknown")
+                    DetailLine("Size", item.expectedSizeBytes?.let(::formatFileSize) ?: "Unknown")
+                    item.errorCode?.let { code ->
+                        DetailLine("File error", code)
+                        Text(errorCodeDescription(code), color = Color(0xFFFFB4AB), fontSize = 11.sp)
+                    }
+                }
+                Text("For privacy, file-provider addresses and internal storage paths are not shown.", color = VaultMuted, fontSize = 10.sp, lineHeight = 14.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("CLOSE") } },
+        containerColor = VaultPanel,
+        titleContentColor = VaultSilver,
+        textContentColor = Color.White
+    )
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, color = VaultMuted, fontSize = 10.sp)
+        Text(value, color = VaultSilver, fontSize = 12.sp, lineHeight = 16.sp)
+    }
+}
+
+private fun operationStatusLabel(status: OperationStatus): String = when (status) {
+    OperationStatus.COMPLETED -> "Completed"
+    OperationStatus.RECOVERY_REQUIRED -> "Needs recovery"
+    OperationStatus.ENCRYPTION_FAILED_RETRYABLE -> "Encryption can be retried"
+    OperationStatus.DECRYPTION_FAILED_RETRYABLE -> "Decryption can be retried"
+    OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE -> "Source cleanup can be retried"
+    OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> "Encrypted source cleanup can be retried"
+    else -> status.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+private fun errorCodeDescription(code: String): String = when (code) {
+    "SOURCE_PERMISSION_DENIED" -> "Android no longer grants access to the selected source file. Select it again."
+    "INVALID_INPUT" -> "The selected file or supplied input did not pass validation."
+    "STORAGE_IO_FAILED" -> "Android storage reported a read or write failure. Check available space and permissions."
+    "ENCRYPTION_OR_PUBLISH_FAILED" -> "Encryption or safe output publishing did not complete."
+    "INTERRUPTED_PENDING_OUTPUT_CLEANED" -> "The app stopped during an operation. Its owned temporary output was cleaned safely."
+    "RECOVERY_REQUIRED_OUTPUT_RECONCILED" -> "The pending output was reconciled. The operation can be retried."
+    else -> "This operation stopped before completion. Your original source was not intentionally modified."
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = -1
+    while (value >= 1024.0 && unit < units.lastIndex) {
+        value /= 1024.0
+        unit++
+    }
+    return String.format(java.util.Locale.getDefault(), "%.2f %s", value, units[unit])
 }
