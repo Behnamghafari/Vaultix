@@ -2,7 +2,6 @@ package ir.behnamghafari.vaultix.storage
 
 import android.content.ContentResolver
 import android.net.Uri
-import androidx.test.core.app.ApplicationProvider
 import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,13 +9,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class ContentResolverSafSourceDeleterTest {
     private val uri =
         "content://com.android.externalstorage.documents/document/primary%3ADocuments%2Ffile.pdf"
     private val resolver: ContentResolver =
-        ApplicationProvider.getApplicationContext<Context>().contentResolver
+        RuntimeEnvironment.getApplication().contentResolver
 
     private fun snapshot(
         exists: Boolean = true,
