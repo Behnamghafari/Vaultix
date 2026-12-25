@@ -66,4 +66,84 @@ class Vlt1HeaderTest {
             invalid.encode()
         }
     }
+
+    @Test
+    fun rejectsUnsupportedFormatVersion() {
+        val bytes = sample().encode()
+        bytes[8] = 0
+        bytes[9] = 2
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1Header.decode(bytes)
+        }
+    }
+
+    @Test
+    fun rejectsUnsupportedKdfIdentifier() {
+        val bytes = sample().encode()
+        bytes[10] = 2
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1Header.decode(bytes)
+        }
+    }
+
+    @Test
+    fun rejectsUnsupportedCipherIdentifier() {
+        val bytes = sample().encode()
+        bytes[11] = 2
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1Header.decode(bytes)
+        }
+    }
+
+    @Test
+    fun rejectsOutOfRangeIterationsAndParallelism() {
+        val invalidIterations = sample().encode().also {
+            it[19] = 0
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1Header.decode(invalidIterations)
+        }
+
+        val invalidParallelism = sample().encode().also {
+            it[23] = 5
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Vlt1Header.decode(invalidParallelism)
+        }
+    }
+
+    @Test
+    fun acceptsAllDocumentedKdfAndChunkSizeBoundaries() {
+        val minimum = sample().copy(
+            memoryKiB = Vlt1Header.MIN_MEMORY_KIB,
+            iterations = Vlt1Header.MIN_ITERATIONS,
+            parallelism = Vlt1Header.MIN_PARALLELISM,
+            chunkSize = Vlt1Header.MIN_CHUNK_SIZE
+        )
+        val maximum = sample().copy(
+            memoryKiB = Vlt1Header.MAX_MEMORY_KIB,
+            iterations = Vlt1Header.MAX_ITERATIONS,
+            parallelism = Vlt1Header.MAX_PARALLELISM,
+            chunkSize = Vlt1Header.MAX_CHUNK_SIZE
+        )
+
+        assertEquals(minimum, Vlt1Header.decode(minimum.encode()))
+        assertEquals(maximum, Vlt1Header.decode(maximum.encode()))
+    }
+
+    @Test
+    fun encodesIntegerHeaderFieldsInBigEndianWireOrder() {
+        val header = sample().copy(
+            memoryKiB = 0x01020304,
+            iterations = 0x05060708,
+            parallelism = 0x00000002,
+            chunkSize = 0x00010000
+        )
+        val encoded = header.encode()
+
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), encoded.copyOfRange(12, 16))
+        assertArrayEquals(byteArrayOf(5, 6, 7, 8), encoded.copyOfRange(16, 20))
+        assertArrayEquals(byteArrayOf(0, 0, 0, 2), encoded.copyOfRange(20, 24))
+        assertArrayEquals(byteArrayOf(0, 1, 0, 0), encoded.copyOfRange(24, 28))
+    }
 }

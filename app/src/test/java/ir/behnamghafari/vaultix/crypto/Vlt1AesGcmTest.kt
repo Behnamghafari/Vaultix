@@ -128,4 +128,54 @@ class Vlt1AesGcmTest {
             Vlt1AesGcm.decrypt(key, nonce, byteArrayOf(), oversizedCiphertext)
         }
     }
+
+    @Test
+    fun recordAadChangesWhenFixedHeaderChanges() {
+        val metadataCiphertext = ByteArray(48) { (it * 11).toByte() }
+        val recordHeader = ByteArray(Vlt1AesGcm.RECORD_HEADER_SIZE) { it.toByte() }
+        val original = Vlt1AesGcm.recordAad(header, metadataCiphertext, recordHeader)
+        val changedHeader = header.clone().also {
+            it[28] = (it[28].toInt() xor 0x01).toByte()
+        }
+
+        val changed = Vlt1AesGcm.recordAad(changedHeader, metadataCiphertext, recordHeader)
+        assertNotEquals(original.toList(), changed.toList())
+    }
+
+    @Test
+    fun recordAadChangesWhenMetadataCiphertextChanges() {
+        val metadataCiphertext = ByteArray(48) { (it * 13).toByte() }
+        val recordHeader = ByteArray(Vlt1AesGcm.RECORD_HEADER_SIZE) { (it + 3).toByte() }
+        val original = Vlt1AesGcm.recordAad(header, metadataCiphertext, recordHeader)
+        val changedMetadata = metadataCiphertext.clone().also {
+            it[it.lastIndex] = (it.last().toInt() xor 0x20).toByte()
+        }
+
+        val changed = Vlt1AesGcm.recordAad(header, changedMetadata, recordHeader)
+        assertNotEquals(original.toList(), changed.toList())
+    }
+
+    @Test
+    fun authenticatedRecordRejectsChangesToAnyAadInput() {
+        val metadataCiphertext = ByteArray(48) { (it * 9).toByte() }
+        val recordHeader = ByteArray(Vlt1AesGcm.RECORD_HEADER_SIZE) { (it * 2).toByte() }
+        val nonce = Vlt1AesGcm.payloadNonce(prefix, 7)
+        val plaintext = "authenticated payload".toByteArray()
+        val aad = Vlt1AesGcm.recordAad(header, metadataCiphertext, recordHeader)
+        val ciphertext = Vlt1AesGcm.encrypt(key, nonce, aad, plaintext)
+
+        val changedHeader = header.clone().also { it[30] = (it[30].toInt() xor 1).toByte() }
+        val changedMetadata = metadataCiphertext.clone().also { it[0] = (it[0].toInt() xor 1).toByte() }
+        val changedRecordHeader = recordHeader.clone().also { it[0] = (it[0].toInt() xor 1).toByte() }
+
+        listOf(
+            Vlt1AesGcm.recordAad(changedHeader, metadataCiphertext, recordHeader),
+            Vlt1AesGcm.recordAad(header, changedMetadata, recordHeader),
+            Vlt1AesGcm.recordAad(header, metadataCiphertext, changedRecordHeader)
+        ).forEach { changedAad ->
+            assertThrows(AEADBadTagException::class.java) {
+                Vlt1AesGcm.decrypt(key, nonce, changedAad, ciphertext)
+            }
+        }
+    }
 }
