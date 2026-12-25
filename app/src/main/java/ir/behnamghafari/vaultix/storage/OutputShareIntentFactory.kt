@@ -17,22 +17,40 @@ object OutputShareIntentFactory {
         displayName: String,
         mimeType: String
     ): Intent {
-        require(outputUri.scheme == ContentResolver.SCHEME_CONTENT) {
+        require(
+            outputUri.scheme == ContentResolver.SCHEME_CONTENT &&
+                outputUri.isHierarchical &&
+                !outputUri.authority.isNullOrBlank()
+        ) {
             "Only published content URIs can be shared"
         }
-        require(displayName.isNotBlank()) { "A display name is required" }
         require(
-            mimeType.isNotBlank() &&
-                mimeType == mimeType.trim() &&
-                '/' in mimeType &&
-                mimeType.none { it.isWhitespace() || it.isISOControl() }
-        ) { "A valid MIME type is required" }
+            displayName.isNotBlank() &&
+                displayName.none { it.isISOControl() }
+        ) { "A safe display name is required" }
+        require(isConcreteMimeType(mimeType)) { "A valid concrete MIME type is required" }
 
         return Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, outputUri)
             clipData = ClipData.newUri(contentResolver, displayName, outputUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun isConcreteMimeType(value: String): Boolean {
+        if (value != value.trim()) return false
+        val parts = value.split('/')
+        if (parts.size != 2) return false
+        if (parts.any { part -> part.isEmpty() || part == "*" }) return false
+
+        return parts.all { part ->
+            part.all { character ->
+                character in 'a'..'z' ||
+                    character in 'A'..'Z' ||
+                    character in '0'..'9' ||
+                    character in "!#$%&'*+-.^_`|~"
+            }
         }
     }
 }

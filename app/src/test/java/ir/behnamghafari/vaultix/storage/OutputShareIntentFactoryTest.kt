@@ -1,6 +1,5 @@
 package ir.behnamghafari.vaultix.storage
 
-import android.app.Application
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
@@ -38,22 +37,82 @@ class OutputShareIntentFactoryTest {
     }
 
     @Test
-    fun rejectsNonContentUrisAndInvalidMimeTypes() {
-        val uri = Uri.parse("file:///data/user/0/app/report.pdf")
+    fun rejectsFileAndMalformedContentUris() {
+        val invalidUris = listOf(
+            Uri.parse("file:///data/user/0/app/report.pdf"),
+            Uri.parse("content:opaque-id"),
+            Uri.parse("content:///missing-authority/report.pdf")
+        )
 
-        val invalidUri = runCatching {
-            OutputShareIntentFactory.create(resolver, uri, "report.pdf", "application/pdf")
-        }.exceptionOrNull()
-        val invalidMime = runCatching {
-            OutputShareIntentFactory.create(
+        invalidUris.forEach { uri ->
+            val failure = runCatching {
+                OutputShareIntentFactory.create(resolver, uri, "report.pdf", "application/pdf")
+            }.exceptionOrNull()
+            assertNotNull("Expected URI to be rejected: $uri", failure)
+        }
+    }
+
+    @Test
+    fun rejectsMalformedOrWildcardMimeTypes() {
+        val invalidMimeTypes = listOf(
+            "application/ pdf",
+            "application/pdf/extra",
+            "application",
+            "*/pdf",
+            "application/*",
+            "application/pd f",
+            "application/pdf; charset=utf-8",
+            "application/\u0001pdf"
+        )
+
+        invalidMimeTypes.forEach { mimeType ->
+            val failure = runCatching {
+                OutputShareIntentFactory.create(
+                    resolver,
+                    Uri.parse("content://media/external/file/42"),
+                    "report.pdf",
+                    mimeType
+                )
+            }.exceptionOrNull()
+            assertNotNull("Expected MIME type to be rejected: $mimeType", failure)
+        }
+    }
+
+    @Test
+    fun rejectsBlankOrControlCharacterDisplayNames() {
+        val invalidNames = listOf("", "   ", "report\n.pdf", "report\u0000.pdf")
+
+        invalidNames.forEach { displayName ->
+            val failure = runCatching {
+                OutputShareIntentFactory.create(
+                    resolver,
+                    Uri.parse("content://media/external/file/42"),
+                    displayName,
+                    "application/pdf"
+                )
+            }.exceptionOrNull()
+            assertNotNull("Expected display name to be rejected", failure)
+        }
+    }
+
+    @Test
+    fun acceptsCommonConcreteMimeTypes() {
+        val mimeTypes = listOf(
+            "application/octet-stream",
+            "image/jpeg",
+            "audio/mpeg",
+            "video/mp4",
+            "application/vnd.example.document"
+        )
+
+        mimeTypes.forEach { mimeType ->
+            val intent = OutputShareIntentFactory.create(
                 resolver,
                 Uri.parse("content://media/external/file/42"),
-                "report.pdf",
-                "application/ pdf"
+                "safe-output",
+                mimeType
             )
-        }.exceptionOrNull()
-
-        assertNotNull(invalidUri)
-        assertNotNull(invalidMime)
+            assertEquals(mimeType, intent.type)
+        }
     }
 }
