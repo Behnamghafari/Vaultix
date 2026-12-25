@@ -208,6 +208,8 @@ private fun VaultixHome() {
             val tempCleanup = PrivateTempRecovery(context.filesDir).cleanupStaleFiles()
             val unlockOutcomes = coordinator.recoverInterruptedUnlocks()
             val lockOutcomes = coordinator.recoverInterruptedLocks()
+            // These operations require the user's password; startup only surfaces them.
+            val sourceDeletionNeedsPassword = coordinator.getInterruptedSourceDeletionOperations()
             val queueRecovery = reconcileDurableBatchQueues(context, batchQueueDao, operationDao)
             val recoveredUnlocks = unlockOutcomes.count {
                 it.second == InterruptedUnlockRecoveryResult.CLEANED_AND_RETRYABLE
@@ -217,7 +219,7 @@ private fun VaultixHome() {
             }
             val total = unlockOutcomes.size + lockOutcomes.size
             val recovered = recoveredUnlocks + recoveredLocks
-            val attention = total - recovered
+            val attention = total - recovered + sourceDeletionNeedsPassword.size
             val messages = buildList {
                 if (tempCleanup.deletedFiles > 0) {
                     add("${tempCleanup.deletedFiles} stale private temporary file(s) were removed.")
@@ -227,6 +229,9 @@ private fun VaultixHome() {
                 }
                 if (queueRecovery.reviewItems > 0 || queueRecovery.permissionItems > 0) {
                     add("${queueRecovery.reviewItems} queued file(s) need review and ${queueRecovery.permissionItems} need renewed access.")
+                }
+                if (sourceDeletionNeedsPassword.isNotEmpty()) {
+                    add("${sourceDeletionNeedsPassword.size} source-deletion operation(s) need your password in History to verify the encrypted output. No file is deleted automatically during startup.")
                 }
                 if (attention > 0) {
                     add("An interrupted operation needs review. No visible or unverified file was deleted.")
