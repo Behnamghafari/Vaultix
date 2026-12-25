@@ -53,9 +53,13 @@ kapt {
 
 // Room writes schema JSON as a compiler side effect. Do not restore KAPT from
 // Gradle's build cache: that cache entry may omit the schema side-effect file.
-tasks.named("kaptReleaseKotlin") {
-    outputs.cacheIf { false }
-    outputs.upToDateWhen { false }
+// Configure lazily because Android registers variant KAPT tasks after this script
+// is evaluated.
+tasks.configureEach {
+    if (name == "kaptReleaseKotlin") {
+        outputs.cacheIf { false }
+        outputs.upToDateWhen { false }
+    }
 }
 
 // Fail CI if Room stops exporting its versioned schema or required journal tables.
