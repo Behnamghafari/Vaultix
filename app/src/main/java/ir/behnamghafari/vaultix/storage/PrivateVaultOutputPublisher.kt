@@ -54,6 +54,7 @@ class PrivateVaultOutputPublisher(
         }
 
         val staging = File(root, "vaultix-${UUID.randomUUID()}.tmp")
+        var movedIntoVault = false
         try {
             check(staging.createNewFile()) { "Private vault staging file could not be created" }
             FileOutputStream(staging).use { output ->
@@ -77,6 +78,7 @@ class PrivateVaultOutputPublisher(
             }
 
             Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            movedIntoVault = true
             check(verifier.verify(uri, passwordUtf8)) {
                 "Private vault output failed VLT1 authentication"
             }
@@ -84,7 +86,7 @@ class PrivateVaultOutputPublisher(
         } catch (failure: Throwable) {
             // A failed in-process verification is safe to remove. A process death after
             // the atomic move is handled as a journaled recovery case, never guessed at.
-            runCatching { Files.deleteIfExists(target.toPath()) }
+            if (movedIntoVault) runCatching { Files.deleteIfExists(target.toPath()) }
             throw failure
         } finally {
             runCatching { Files.deleteIfExists(staging.toPath()) }
