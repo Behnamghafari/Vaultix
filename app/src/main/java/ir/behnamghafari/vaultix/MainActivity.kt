@@ -139,6 +139,7 @@ private fun VaultixHome() {
     var selectedHistoryEntry by remember { mutableStateOf<VaultOperationWithItems?>(null) }
     var historyQuery by remember { mutableStateOf("") }
     var historyFilter by remember { mutableStateOf("ALL") }
+    var resumeBatchId by remember { mutableStateOf<String?>(null) }
 
     val recentOperations by remember(coordinator) {
         VaultixDatabase.getInstance(context).vaultOperationDao().observeRecentOperations()
@@ -330,7 +331,87 @@ private fun VaultixHome() {
         )
     }
 
+    suspend fun runResumedBatch(batchId: String, expectedType: BatchQueueType, passwordBytes: ByteArray) {
+        try {
+            val saved = batchQueueDao.getBatchWithItems(batchId) ?: error("The saved batch no longer exists.")
+            check(saved.batch.type == expectedType) { "The saved batch type does not match." }
+            check(saved.batch.status == BatchQueueStatus.PAUSED_NEEDS_PASSWORD) { "This batch is not in a resumable state." }
+            check(saved.items.isNotEmpty() && saved.items.all { it.status == BatchQueueItemStatus.COMPLETED || it.status == BatchQueueItemStatus.QUEUED }) {
+                "This batch contains files that need access or manual review. It cannot be resumed automatically."
+            }
+            val pending = saved.items.filter { it.status == BatchQueueItemStatus.QUEUED }
+            check(pending.isNotEmpty()) { "There are no remaining files to process." }
+            check(pending.all { !it.operationId.isNullOrBlank() && !it.operationItemId.isNullOrBlank() }) {
+                "A queued file is missing its operation identity and needs review."
+            }
+            val inaccessible = pending.filter { !hasPersistedReadGrant(Uri.parse(it.sourceUri)) }
+            inaccessible.forEach { item ->
+                batchQueueDao.compareAndSetItemStatus(item.id, BatchQueueItemStatus.QUEUED, BatchQueueItemStatus.NEEDS_PERMISSION,
+                    System.currentTimeMillis(), "PERSISTED_READ_PERMISSION_MISSING")
+            }
+            if (inaccessible.isNotEmpty()) {
+                batchQueueDao.compareAndSetBatchStatus(batchId, BatchQueueStatus.PAUSED_NEEDS_PASSWORD, BatchQueueStatus.NEEDS_ATTENTION, System.currentTimeMillis())
+                operationError = "Some saved files no longer have read access. Grant access again before continuing."
+                return
+            }
+            check(batchQueueDao.compareAndSetBatchStatus(batchId, BatchQueueStatus.PAUSED_NEEDS_PASSWORD, BatchQueueStatus.RUNNING, System.currentTimeMillis()) == 1) {
+                "The saved batch was claimed by another operation."
+            }
+            val failures = mutableListOf<String>()
+            var succeeded = saved.items.count { it.status == BatchQueueItemStatus.COMPLETED }
+            pending.forEachIndexed { index, item ->
+                batchProgress = (succeeded + index + 1) to saved.items.size
+                if (batchQueueDao.compareAndSetItemStatus(item.id, BatchQueueItemStatus.QUEUED, BatchQueueItemStatus.PROCESSING, System.currentTimeMillis()) != 1) {
+                    failures += item.displayName + ": queue state changed unexpectedly."
+                    return@forEachIndexed
+                }
+                val itemPassword = passwordBytes.copyOf()
+                try {
+                    val uri = Uri.parse(item.sourceUri)
+                    if (expectedType == BatchQueueType.LOCK) {
+                        completedResult = coordinator.encryptSelectedDocument(sourceUri = uri, passwordUtf8 = itemPassword, operationIdOverride = item.operationId, operationItemIdOverride = item.operationItemId)
+                    } else {
+                        decryptedResult = coordinator.decryptSelectedDocument(sourceUri = uri, passwordUtf8 = itemPassword, operationIdOverride = item.operationId, operationItemIdOverride = item.operationItemId)
+                    }
+                    check(batchQueueDao.compareAndSetItemStatus(item.id, BatchQueueItemStatus.PROCESSING, BatchQueueItemStatus.COMPLETED, System.currentTimeMillis()) == 1)
+                    succeeded++
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    val journalStatus = operationDao.getOperation(item.operationId!!)?.status
+                    val target = if (journalStatus == OperationStatus.RECOVERY_REQUIRED) BatchQueueItemStatus.NEEDS_REVIEW else BatchQueueItemStatus.FAILED
+                    batchQueueDao.compareAndSetItemStatus(item.id, BatchQueueItemStatus.PROCESSING, target, System.currentTimeMillis(), failure.javaClass.simpleName)
+                    failures += item.displayName + ": " + (failure.message ?: "Operation failed")
+                } finally { itemPassword.fill(0) }
+            }
+            batchFailures = failures
+            batchStatus = "Saved batch finished: " + succeeded + " of " + saved.items.size + " files completed."
+            if (failures.isNotEmpty()) operationError = failures.size.toString() + " file(s) could not be processed."
+            finishBatch(batchId, failures.isNotEmpty())
+        } catch (cancelled: CancellationException) {
+            batchQueueDao.compareAndSetBatchStatus(batchId, BatchQueueStatus.RUNNING, BatchQueueStatus.PAUSED_NEEDS_PASSWORD, System.currentTimeMillis())
+            throw cancelled
+        } catch (failure: Exception) {
+            operationError = failure.message ?: "The saved batch could not be resumed safely."
+            batchQueueDao.compareAndSetBatchStatus(batchId, BatchQueueStatus.RUNNING, BatchQueueStatus.NEEDS_ATTENTION, System.currentTimeMillis())
+        } finally {
+            passwordBytes.fill(0)
+            isEncrypting = false
+            isDecrypting = false
+            resumeBatchId = null
+        }
+    }
     fun startEncryption() {
+        val pendingResume = resumeBatchId
+        if (pendingResume != null) {
+            val assessment = Vlt1PasswordPolicy.assess(password)
+            if (!assessment.isValid || password != confirmPassword || isEncrypting || isDecrypting) return
+            val bytes = password.toByteArray(Charsets.UTF_8)
+            password = ""; confirmPassword = ""; showEncryptionDialog = false
+            isEncrypting = true; operationError = null
+            scope.launch { runResumedBatch(pendingResume, BatchQueueType.LOCK, bytes) }
+            return
+        }
         val selected = selectedForEncryption.toList().takeIf { it.isNotEmpty() } ?: return
         val assessment = Vlt1PasswordPolicy.assess(password)
         if (!assessment.isValid || password != confirmPassword || isEncrypting) return
@@ -409,6 +490,16 @@ private fun VaultixHome() {
 
 
     fun startDecryption() {
+        val pendingResume = resumeBatchId
+        if (pendingResume != null) {
+            val assessment = Vlt1PasswordPolicy.assess(decryptPassword)
+            if (!assessment.isValid || isDecrypting || isEncrypting) return
+            val bytes = decryptPassword.toByteArray(Charsets.UTF_8)
+            decryptPassword = ""; showDecryptionDialog = false
+            isDecrypting = true; operationError = null
+            scope.launch { runResumedBatch(pendingResume, BatchQueueType.UNLOCK, bytes) }
+            return
+        }
         val selected = selectedForDecryption.toList().takeIf { it.isNotEmpty() } ?: return
         val assessment = Vlt1PasswordPolicy.assess(decryptPassword)
         if (!assessment.isValid || isDecrypting || isEncrypting) return
@@ -651,6 +742,22 @@ private fun VaultixHome() {
                                     }
                                     Text("• ${item.displayName} — $itemState", color = if (item.status == BatchQueueItemStatus.NEEDS_REVIEW || item.status == BatchQueueItemStatus.NEEDS_PERMISSION || item.status == BatchQueueItemStatus.FAILED) VaultSilver else VaultMuted, fontSize = 11.sp)
                                 }
+                                val canResume = entry.batch.status == BatchQueueStatus.PAUSED_NEEDS_PASSWORD &&
+                                    entry.items.any { it.status == BatchQueueItemStatus.QUEUED } &&
+                                    entry.items.all { it.status == BatchQueueItemStatus.QUEUED || it.status == BatchQueueItemStatus.COMPLETED }
+                                if (canResume) {
+                                    Button(onClick = {
+                                        resumeBatchId = entry.batch.id
+                                        operationError = null
+                                        if (entry.batch.type == BatchQueueType.LOCK) {
+                                            password = ""; confirmPassword = ""; showEncryptionDialog = true
+                                        } else {
+                                            decryptPassword = ""; showDecryptionDialog = true
+                                        }
+                                    }, enabled = !isEncrypting && !isDecrypting, modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (entry.batch.type == BatchQueueType.LOCK) "RESUME ENCRYPTION" else "RESUME DECRYPTION")
+                                    }
+                                }
                             }
                         }
                     }
@@ -749,7 +856,7 @@ private fun VaultixHome() {
 
     if (showDecryptionDialog) {
         DecryptionPasswordDialog(
-            fileName = selectedForDecryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "Encrypted file" else it.size.toString() + " encrypted files" },
+            fileName = if (resumeBatchId != null) "Saved decryption batch" else selectedForDecryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "Encrypted file" else it.size.toString() + " encrypted files" },
             password = decryptPassword,
             onPasswordChange = { decryptPassword = it },
             onDismiss = {
@@ -762,7 +869,7 @@ private fun VaultixHome() {
 
     if (showEncryptionDialog) {
         EncryptionPasswordDialog(
-            fileName = selectedForEncryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "Selected file" else it.size.toString() + " files" },
+            fileName = if (resumeBatchId != null) "Saved encryption batch" else selectedForEncryption.let { if (it.size == 1) it.first().uri.lastPathSegment ?: "Selected file" else it.size.toString() + " files" },
             password = password,
             confirmPassword = confirmPassword,
             onPasswordChange = { password = it },
