@@ -416,7 +416,7 @@ class VaultOperationRecoveryDaoTest {
     }
 
     @Test
-    fun operationDetailsCanBeLoadedByIdWhenOutsideLatestTwentyHistoryEntries() = runBlocking {
+    fun operationDetailsCanBeLoadedByIdAndIncompleteEntriesRemainVisibleOutsideLatestTwenty() = runBlocking {
         for (index in 1..22) {
             val operationId = "old-history-operation-$index"
             dao.insertOperationWithItems(
@@ -445,7 +445,8 @@ class VaultOperationRecoveryDaoTest {
         }
 
         val recentIds = dao.observeRecentOperations().first().map { it.operation.id }
-        assertFalse("old-history-operation-1 should be outside the latest 20", recentIds.contains("old-history-operation-1"))
+        assertEquals(22, recentIds.size)
+        assertTrue("old incomplete operations must remain visible beyond the latest 20", recentIds.contains("old-history-operation-1"))
 
         val historical = dao.getOperationWithItems("old-history-operation-1")
 
