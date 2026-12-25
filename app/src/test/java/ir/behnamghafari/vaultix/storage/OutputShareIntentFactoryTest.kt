@@ -16,7 +16,7 @@ import org.robolectric.RuntimeEnvironment
 class OutputShareIntentFactoryTest {
 
     private val resolver: ContentResolver
-        get() = RuntimeEnvironment.getApplication<Application>().contentResolver
+        get() = RuntimeEnvironment.getApplication().contentResolver
 
     @Test
     fun createsReadOnlyShareIntentForPublishedContentUri() {
