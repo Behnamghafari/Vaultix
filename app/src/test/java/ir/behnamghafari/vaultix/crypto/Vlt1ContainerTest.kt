@@ -175,6 +175,30 @@ class Vlt1ContainerTest {
     }
 
     @Test
+    fun keyDerivationFailureLeavesNoEncryptedStagingFile() {
+        val failingKdf = Vlt1KeyDeriver { _, _, _, _, _ ->
+            throw IllegalStateException("KDF allocation failed")
+        }
+        val container = Vlt1Container(failingKdf)
+        val source = File(temp.root, "kdf-failure-source.bin").apply { writeText("private") }
+        val staging = File(temp.root, "kdf-staging").apply { mkdir() }
+        val verification = File(temp.root, "kdf-verification").apply { mkdir() }
+
+        assertThrows(IllegalStateException::class.java) {
+            container.encryptToVerifiedTemp(
+                source = source,
+                passwordUtf8 = "failure-pass".toByteArray(),
+                verificationTempDirectory = verification,
+                stagingDirectory = staging
+            )
+        }
+
+        assertTrue(source.isFile)
+        assertTrue(staging.listFiles().orEmpty().isEmpty())
+        assertTrue(verification.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
     fun rejectsWrongPasswordAndPreservesEncryptedSource() {
         val container = Vlt1Container(testKdf)
         val source = File(temp.root, "secret.txt").apply { writeText("private data") }
