@@ -44,7 +44,16 @@ abstract class VaultOperationDao {
     abstract suspend fun getOperationWithItems(operationId: String): VaultOperationWithItems?
 
     @Transaction
-    @Query("SELECT * FROM vault_operations ORDER BY createdAtEpochMs DESC LIMIT 20")
+    @Query("""
+        SELECT * FROM vault_operations
+        WHERE status != 'COMPLETED'
+           OR id IN (
+                SELECT id FROM vault_operations
+                ORDER BY createdAtEpochMs DESC
+                LIMIT 20
+           )
+        ORDER BY createdAtEpochMs DESC
+    """)
     abstract fun observeRecentOperations(): Flow<List<VaultOperationWithItems>>
 
     @Query("SELECT * FROM vault_operations WHERE status != 'COMPLETED' ORDER BY createdAtEpochMs")

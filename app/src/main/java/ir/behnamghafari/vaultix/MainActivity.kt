@@ -1341,7 +1341,7 @@ private fun OperationHistorySection(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("RECENT ACTIVITY", color = VaultSilver, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("$totalOperations/20", color = VaultMuted, fontSize = 10.sp)
+                Text("$totalOperations shown", color = VaultMuted, fontSize = 10.sp)
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),

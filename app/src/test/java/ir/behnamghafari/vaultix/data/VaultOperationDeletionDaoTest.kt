@@ -5,6 +5,7 @@ import ir.behnamghafari.vaultix.operations.OperationItemStatus
 import ir.behnamghafari.vaultix.operations.OperationStatus
 import ir.behnamghafari.vaultix.operations.OperationType
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,4 +132,48 @@ class VaultOperationDeletionDaoTest {
         assertFalse(dao.requestSourceDeletion("op", "item", 2L))
         assertEquals(OperationStatus.RESTORED_OUTPUT_VERIFIED, dao.getOperation("op")!!.status)
     }
+
+    @Test fun historyKeepsEveryIncompleteOperationBeyondTheRecentTwenty() = runBlocking {
+        repeat(21) { index ->
+            val timestamp = 10L + index
+            dao.insertOperationWithItems(
+                VaultOperationEntity("completed-$index", OperationType.LOCK, OperationStatus.COMPLETED, timestamp, timestamp),
+                listOf(VaultOperationItemEntity(
+                    id = "completed-item-$index", operationId = "completed-$index",
+                    sourceUri = "content://source/$index", outputUri = "content://media/$index",
+                    originalDisplayName = "completed-$index.bin", mimeType = "application/octet-stream",
+                    expectedSizeBytes = 1L, status = OperationItemStatus.COMPLETED,
+                    createdAtEpochMs = timestamp, updatedAtEpochMs = timestamp
+                ))
+            )
+        }
+        dao.insertOperationWithItems(
+            VaultOperationEntity("old-source-recovery", OperationType.LOCK, OperationStatus.SOURCE_DELETE_REQUESTED, 1L, 1L),
+            listOf(VaultOperationItemEntity(
+                id = "old-source-recovery-item", operationId = "old-source-recovery",
+                sourceUri = "content://source/old", outputUri = "content://media/old",
+                originalDisplayName = "old-source.bin", mimeType = "application/octet-stream",
+                expectedSizeBytes = 1L, status = OperationItemStatus.SOURCE_DELETE_REQUESTED,
+                createdAtEpochMs = 1L, updatedAtEpochMs = 1L
+            ))
+        )
+        dao.insertOperationWithItems(
+            VaultOperationEntity("old-manual-review", OperationType.UNLOCK, OperationStatus.RECOVERY_REQUIRED, 2L, 2L),
+            listOf(VaultOperationItemEntity(
+                id = "old-manual-review-item", operationId = "old-manual-review",
+                sourceUri = "content://source/review", outputUri = "content://media/review",
+                originalDisplayName = "review.vltx", mimeType = "application/octet-stream",
+                expectedSizeBytes = 1L, status = OperationItemStatus.RECOVERY_REQUIRED,
+                createdAtEpochMs = 2L, updatedAtEpochMs = 2L
+            ))
+        )
+        val history = dao.observeRecentOperations().first()
+        val ids = history.map { it.operation.id }.toSet()
+        assertEquals(22, history.size)
+        assertTrue(ids.contains("old-source-recovery"))
+        assertTrue(ids.contains("old-manual-review"))
+        assertTrue(ids.contains("completed-20"))
+        assertFalse(ids.contains("completed-0"))
+    }
+
 }
