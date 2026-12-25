@@ -35,8 +35,36 @@ jobs:
           gradle-version: "8.9"
           cache-read-only: false
           cache-cleanup: always
+      # Robolectric's Android runtime artifacts are downloaded through MavenArtifactFetcher,
+      # outside Gradle's dependency cache. Persist that separate local Maven repository.
+      - name: Restore Robolectric runtime cache
+        id: robolectric-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
+
+      - name: Inspect Robolectric runtime cache
+        shell: bash
+        run: |
+          if [ -d "$HOME/.m2/repository/org/robolectric" ]; then
+            find "$HOME/.m2/repository/org/robolectric" -type f | sort | head -80
+            echo "Cached Robolectric files: $(find "$HOME/.m2/repository/org/robolectric" -type f | wc -l)"
+          else
+            echo "No restored Robolectric Maven cache"
+          fi
+
       - name: Run release unit tests
         run: gradle --no-daemon :app:testReleaseUnitTest
+
+      - name: Save Robolectric runtime cache
+        if: always() && steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('app/build.gradle.kts') }}
 
   release:
     name: Assemble release artifact
