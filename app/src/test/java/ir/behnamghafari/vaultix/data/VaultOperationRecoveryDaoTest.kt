@@ -4,6 +4,9 @@ import androidx.room.Room
 import ir.behnamghafari.vaultix.operations.OperationItemStatus
 import ir.behnamghafari.vaultix.operations.OperationStatus
 import ir.behnamghafari.vaultix.operations.OperationType
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -39,7 +42,7 @@ class VaultOperationRecoveryDaoTest {
         type: OperationType,
         operationStatus: OperationStatus,
         itemStatus: OperationItemStatus,
-        outputUri: String = OUTPUT_URI
+        outputUri: String? = OUTPUT_URI
     ) {
         dao.insertOperationWithItems(
             VaultOperationEntity(
@@ -144,6 +147,62 @@ class VaultOperationRecoveryDaoTest {
 
         assertEquals(OperationStatus.RECOVERY_REQUIRED, dao.getOperation(OPERATION_ID)!!.status)
         assertEquals(OUTPUT_URI, dao.getItem(ITEM_ID)!!.outputUri)
+    }
+
+    @Test
+    fun concurrentCompareAndSetTransitionsAllowExactlyOneWinner() = runBlocking {
+        insert(OperationType.LOCK, OperationStatus.PENDING, OperationItemStatus.PENDING, outputUri = null)
+        val start = CompletableDeferred<Unit>()
+
+        val first = async(Dispatchers.IO) {
+            start.await()
+            dao.compareAndSetStatus(
+                OPERATION_ID,
+                OperationStatus.PENDING,
+                OperationStatus.ENCRYPTING,
+                200L
+            )
+        }
+        val second = async(Dispatchers.IO) {
+            start.await()
+            dao.compareAndSetStatus(
+                OPERATION_ID,
+                OperationStatus.PENDING,
+                OperationStatus.ENCRYPTION_FAILED_RETRYABLE,
+                201L
+            )
+        }
+
+        start.complete(Unit)
+        val results = listOf(first.await(), second.await())
+
+        assertEquals(1, results.sum())
+        assertTrue(results.all { it == 0 || it == 1 })
+        val finalStatus = dao.getOperation(OPERATION_ID)!!.status
+        assertTrue(
+            finalStatus == OperationStatus.ENCRYPTING ||
+                finalStatus == OperationStatus.ENCRYPTION_FAILED_RETRYABLE
+        )
+    }
+
+    @Test
+    fun beginLockOperationRollsBackOperationWhenItemCompareAndSetFails() = runBlocking {
+        insert(
+            OperationType.LOCK,
+            OperationStatus.PENDING,
+            OperationItemStatus.PROCESSING,
+            outputUri = null
+        )
+
+        val result = runCatching {
+            dao.beginLockOperation(OPERATION_ID, ITEM_ID, 300L)
+        }
+
+        assertTrue(result.isFailure)
+        assertEquals(OperationStatus.PENDING, dao.getOperation(OPERATION_ID)!!.status)
+        assertEquals(OperationItemStatus.PROCESSING, dao.getItem(ITEM_ID)!!.status)
+        assertEquals(2L, dao.getOperation(OPERATION_ID)!!.updatedAtEpochMs)
+        assertEquals(2L, dao.getItem(ITEM_ID)!!.updatedAtEpochMs)
     }
 
     companion object {
