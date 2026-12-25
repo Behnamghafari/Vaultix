@@ -330,6 +330,31 @@ class VaultOperationCoordinator(
     }
 
     /**
+     * Resumes an interrupted LOCK source-deletion checkpoint after the user re-enters
+     * the password. The exact published output is authenticated again before deletion.
+     * This never repeats encryption or output publication.
+     */
+    suspend fun recoverInterruptedSourceDeletion(
+        operationId: String,
+        passwordUtf8: ByteArray
+    ): InterruptedSourceDeletionOutcome = withContext(Dispatchers.IO) {
+        val password = passwordUtf8.copyOf()
+        try {
+            Vlt1PasswordPolicy.requireValid(password)
+            val recovery = InterruptedSourceDeletionRecovery(
+                journal = RoomInterruptedSourceDeletionJournal(dao),
+                outputVerifier = outputVerifier,
+                sourceDeleter = InterruptedSafSourceDeleter { uri ->
+                    sourceDeleter.deleteExactDocument(uri)
+                }
+            )
+            recovery.resume(operationId, password)
+        } finally {
+            password.fill(0)
+        }
+    }
+
+    /**
      * Reconciles interrupted unlocks once at app startup. Only journaled pending
      * outputs that the provider confirms are still pending and owned by this app
      * can be deleted. Visible/unknown rows remain untouched for manual recovery.
