@@ -363,62 +363,74 @@ class Vlt1Container(
                             var previousDataLength: Int? = null
                             while (true) {
                                 val recordHeader = ByteArray(Vlt1AesGcm.RECORD_HEADER_SIZE)
-                                input.readFully(recordHeader)
                                 try {
+                                    input.readFully(recordHeader)
                                     val parsed = parseRecordHeader(recordHeader)
                                     require(parsed.index == expectedIndex) { "Non-sequential VLT1 record index" }
                                     Vlt1RecordIndexPolicy.requireWireRecordIndex(parsed.index)
                                     val nonce = Vlt1AesGcm.payloadNonce(header.noncePrefix, parsed.index)
-                                    val aad = Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader)
                                     try {
-                                        when (parsed.flags) {
-                                    FLAG_DATA -> {
-                                        Vlt1RecordIndexPolicy.requireDataIndex(parsed.index)
-                                        require(previousDataLength == null || previousDataLength == header.chunkSize) {
-                                            "Only the final VLT1 data record may be shorter than chunk size"
-                                        }
-                                        require(parsed.length in 1..header.chunkSize) { "Invalid VLT1 data record length" }
-                                        val cipherText = ByteArray(parsed.length + Vlt1AesGcm.TAG_SIZE_BYTES)
-                                        input.readFully(cipherText)
-                                        val plain = Vlt1AesGcm.decrypt(key!!, nonce, aad, cipherText)
+                                        val aad = Vlt1AesGcm.recordAad(fixedHeader, metadataCipher, recordHeader)
                                         try {
-                                            require(plain.size == parsed.length) { "Invalid VLT1 plaintext length" }
-                                            totalBytes = Math.addExact(totalBytes, plain.size.toLong())
-                                            require(totalBytes <= metadata.originalSizeBytes) { "VLT1 payload exceeds declared size" }
-                                            out.write(plain)
-                                        } finally {
-                                            plain.fill(0)
-                                            cipherText.fill(0)
-                                        }
-                                        previousDataLength = parsed.length
-                                        expectedIndex++
-                                    }
-                                    FLAG_FINAL -> {
-                                        Vlt1RecordIndexPolicy.requireFinalIndex(parsed.index)
-                                        require(parsed.length == 0) { "Invalid VLT1 final record length" }
-                                        val finalTag = ByteArray(Vlt1AesGcm.TAG_SIZE_BYTES)
-                                        input.readFully(finalTag)
-                                        try {
-                                            val finalPlain = Vlt1AesGcm.decrypt(key!!, nonce, aad, finalTag)
-                                            try {
-                                                require(finalPlain.isEmpty()) { "Invalid VLT1 final record" }
-                                                require(totalBytes == metadata.originalSizeBytes) { "VLT1 file size mismatch" }
-                                            } finally {
-                                                finalPlain.fill(0)
+                                            when (parsed.flags) {
+                                                FLAG_DATA -> {
+                                                    Vlt1RecordIndexPolicy.requireDataIndex(parsed.index)
+                                                    require(previousDataLength == null || previousDataLength == header.chunkSize) {
+                                                        "Only the final VLT1 data record may be shorter than chunk size"
+                                                    }
+                                                    require(parsed.length in 1..header.chunkSize) {
+                                                        "Invalid VLT1 data record length"
+                                                    }
+                                                    val cipherText = ByteArray(parsed.length + Vlt1AesGcm.TAG_SIZE_BYTES)
+                                                    try {
+                                                        input.readFully(cipherText)
+                                                        val plain = Vlt1AesGcm.decrypt(key!!, nonce, aad, cipherText)
+                                                        try {
+                                                            require(plain.size == parsed.length) { "Invalid VLT1 plaintext length" }
+                                                            totalBytes = Math.addExact(totalBytes, plain.size.toLong())
+                                                            require(totalBytes <= metadata.originalSizeBytes) {
+                                                                "VLT1 payload exceeds declared size"
+                                                            }
+                                                            out.write(plain)
+                                                        } finally {
+                                                            plain.fill(0)
+                                                        }
+                                                    } finally {
+                                                        cipherText.fill(0)
+                                                    }
+                                                    previousDataLength = parsed.length
+                                                    expectedIndex++
+                                                }
+                                                FLAG_FINAL -> {
+                                                    Vlt1RecordIndexPolicy.requireFinalIndex(parsed.index)
+                                                    require(parsed.length == 0) { "Invalid VLT1 final record length" }
+                                                    val finalTag = ByteArray(Vlt1AesGcm.TAG_SIZE_BYTES)
+                                                    try {
+                                                        input.readFully(finalTag)
+                                                        val finalPlain = Vlt1AesGcm.decrypt(key!!, nonce, aad, finalTag)
+                                                        try {
+                                                            require(finalPlain.isEmpty()) { "Invalid VLT1 final record" }
+                                                            require(totalBytes == metadata.originalSizeBytes) {
+                                                                "VLT1 file size mismatch"
+                                                            }
+                                                        } finally {
+                                                            finalPlain.fill(0)
+                                                        }
+                                                    } finally {
+                                                        finalTag.fill(0)
+                                                    }
+                                                    require(input.read() == -1) { "Trailing bytes after VLT1 final record" }
+                                                    out.flush()
+                                                    fileOut.fd.sync()
+                                                    return VerifiedVlt1Plaintext(tempPlain, metadata)
+                                                }
+                                                else -> throw IllegalArgumentException("Unknown VLT1 record flags")
                                             }
                                         } finally {
-                                            finalTag.fill(0)
-                                        }
-                                        require(input.read() == -1) { "Trailing bytes after VLT1 final record" }
-                                        out.flush()
-                                        fileOut.fd.sync()
-                                        return VerifiedVlt1Plaintext(tempPlain, metadata)
-                                    }
-                                            else -> throw IllegalArgumentException("Unknown VLT1 record flags")
+                                            aad.fill(0)
                                         }
                                     } finally {
                                         nonce.fill(0)
-                                        aad.fill(0)
                                     }
                                 } finally {
                                     recordHeader.fill(0)
