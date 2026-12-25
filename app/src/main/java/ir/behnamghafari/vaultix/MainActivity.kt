@@ -138,6 +138,8 @@ private fun VaultixHome() {
     var decryptedResult by remember { mutableStateOf<DecryptedOperationResult?>(null) }
     var recoveryNotice by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var selectedHistoryEntry by remember { mutableStateOf<VaultOperationWithItems?>(null) }
+    var operationDetailsLoadingId by remember { mutableStateOf<String?>(null) }
+    var operationDetailsLoadError by remember { mutableStateOf<String?>(null) }
     var historyQuery by remember { mutableStateOf("") }
     var historyFilter by remember { mutableStateOf("ALL") }
     var resumeBatchId by remember { mutableStateOf<String?>(null) }
@@ -785,24 +787,69 @@ private fun VaultixHome() {
                                         }
                                         if (relatedOperation != null) {
                                             OutlinedButton(
-                                                onClick = { selectedHistoryEntry = relatedOperation },
+                                                onClick = {
+                                                    operationDetailsLoadError = null
+                                                    selectedHistoryEntry = relatedOperation
+                                                },
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text("OPEN OPERATION DETAILS")
                                             }
                                         } else {
+                                            val operationId = item.operationId
+                                            if (operationId != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            operationDetailsLoadingId = operationId
+                                                            operationDetailsLoadError = null
+                                                            try {
+                                                                val historicalOperation = operationDao.getOperationWithItems(operationId)
+                                                                if (historicalOperation != null) {
+                                                                    selectedHistoryEntry = historicalOperation
+                                                                } else {
+                                                                    operationDetailsLoadError = "The recorded operation could not be found."
+                                                                }
+                                                            } catch (_: Exception) {
+                                                                operationDetailsLoadError = "Could not load operation details. Please try again."
+                                                            } finally {
+                                                                operationDetailsLoadingId = null
+                                                            }
+                                                        }
+                                                    },
+                                                    enabled = operationDetailsLoadingId != operationId,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        if (operationDetailsLoadingId == operationId) {
+                                                            "LOADING OPERATION..."
+                                                        } else {
+                                                            "LOAD OPERATION DETAILS"
+                                                        }
+                                                    )
+                                                }
+                                                operationDetailsLoadError?.let { message ->
+                                                    Text(
+                                                        message,
+                                                        color = VaultMuted,
+                                                        fontSize = 9.sp,
+                                                        lineHeight = 13.sp
+                                                    )
+                                                }
+                                            } else {
+                                                Text(
+                                                    "Operation ID is unavailable, so its details cannot be loaded.",
+                                                    color = VaultMuted,
+                                                    fontSize = 9.sp,
+                                                    lineHeight = 13.sp
+                                                )
+                                            }
                                             Text(
                                                 buildString {
                                                     append("Operation ID: ")
-                                                    append(item.operationId ?: "unavailable")
+                                                    append(operationId ?: "unavailable")
                                                     item.errorCode?.let { append(" · Error: ").append(it) }
                                                 },
-                                                color = VaultMuted,
-                                                fontSize = 9.sp,
-                                                lineHeight = 13.sp
-                                            )
-                                            Text(
-                                                "The operation is not in the latest 20 history entries. Keep this ID for manual support or investigation.",
                                                 color = VaultMuted,
                                                 fontSize = 9.sp,
                                                 lineHeight = 13.sp

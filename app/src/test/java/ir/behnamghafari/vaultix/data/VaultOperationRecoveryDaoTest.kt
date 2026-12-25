@@ -416,6 +416,47 @@ class VaultOperationRecoveryDaoTest {
     }
 
     @Test
+    fun operationDetailsCanBeLoadedByIdWhenOutsideLatestTwentyHistoryEntries() = runBlocking {
+        for (index in 1..22) {
+            val operationId = "old-history-operation-$index"
+            dao.insertOperationWithItems(
+                VaultOperationEntity(
+                    id = operationId,
+                    type = OperationType.UNLOCK,
+                    status = OperationStatus.RECOVERY_REQUIRED,
+                    createdAtEpochMs = index.toLong(),
+                    updatedAtEpochMs = index.toLong()
+                ),
+                listOf(
+                    VaultOperationItemEntity(
+                        id = "old-history-item-$index",
+                        operationId = operationId,
+                        sourceUri = "content://source/old-$index",
+                        originalDisplayName = "old-file-$index.vltx",
+                        mimeType = "application/octet-stream",
+                        expectedSizeBytes = index.toLong(),
+                        status = OperationItemStatus.RECOVERY_REQUIRED,
+                        createdAtEpochMs = index.toLong(),
+                        updatedAtEpochMs = index.toLong(),
+                        errorCode = "RECOVERY_REQUIRED"
+                    )
+                )
+            )
+        }
+
+        val recentIds = dao.observeRecentOperations().first().map { it.operation.id }
+        assertFalse("old-history-operation-1 should be outside the latest 20", recentIds.contains("old-history-operation-1"))
+
+        val historical = dao.getOperationWithItems("old-history-operation-1")
+
+        assertEquals("old-history-operation-1", historical?.operation?.id)
+        assertEquals(OperationStatus.RECOVERY_REQUIRED, historical?.operation?.status)
+        assertEquals(1, historical?.items?.size)
+        assertEquals("old-file-1.vltx", historical?.items?.single()?.originalDisplayName)
+        assertEquals(OperationItemStatus.RECOVERY_REQUIRED, historical?.items?.single()?.status)
+    }
+
+    @Test
     fun insertOperationWithItemsRejectsEmptyItemListWithoutWritingParent() = runBlocking {
         val operation = VaultOperationEntity(
             id = "empty-operation",
