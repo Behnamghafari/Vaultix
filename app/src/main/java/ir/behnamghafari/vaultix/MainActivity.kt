@@ -360,7 +360,7 @@ private fun VaultixHome() {
             val failures = mutableListOf<String>()
             var succeeded = saved.items.count { it.status == BatchQueueItemStatus.COMPLETED }
             pending.forEachIndexed { index, item ->
-                batchProgress = (succeeded + index + 1) to saved.items.size
+                batchProgress = (saved.items.size - pending.size + index + 1) to saved.items.size
                 if (batchQueueDao.compareAndSetItemStatus(item.id, BatchQueueItemStatus.QUEUED, BatchQueueItemStatus.PROCESSING, System.currentTimeMillis()) != 1) {
                     failures += item.displayName + ": queue state changed unexpectedly."
                     return@forEachIndexed
@@ -862,6 +862,7 @@ private fun VaultixHome() {
             onDismiss = {
                 decryptPassword = ""
                 showDecryptionDialog = false
+                resumeBatchId = null
             },
             onDecrypt = ::startDecryption
         )
@@ -878,6 +879,7 @@ private fun VaultixHome() {
                 password = ""
                 confirmPassword = ""
                 showEncryptionDialog = false
+                resumeBatchId = null
             },
             onEncrypt = ::startEncryption
         )
