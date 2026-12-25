@@ -97,6 +97,60 @@ abstract class BatchQueueDao {
     """)
     abstract suspend fun markQueuedItemsWithoutPermission(batchId: String, now: Long): Int
 
+    @Query("""
+        UPDATE batch_queue_items
+        SET status = 'QUEUED',
+            persistedReadPermission = 1,
+            updatedAtEpochMs = :now,
+            errorCode = NULL
+        WHERE id = :itemId
+          AND sourceUri = :expectedSourceUri
+          AND status = 'NEEDS_PERMISSION'
+    """)
+    abstract suspend fun markExactSourceReadGrantRestored(
+        itemId: String,
+        expectedSourceUri: String,
+        now: Long
+    ): Int
+
+    /**
+     * Re-enables a permission-blocked item only when the exact saved document URI
+     * is reselected. A different URI can never replace the original queue source.
+     */
+    @Transaction
+    open suspend fun restoreReadGrantForExactSource(
+        itemId: String,
+        selectedSourceUri: String,
+        now: Long
+    ): Boolean {
+        val item = getItem(itemId) ?: return false
+        if (item.status != BatchQueueItemStatus.NEEDS_PERMISSION ||
+            item.sourceUri != selectedSourceUri
+        ) return false
+
+        if (markExactSourceReadGrantRestored(itemId, selectedSourceUri, now) != 1) {
+            return false
+        }
+
+        val batch = getBatch(item.batchId) ?: return false
+        val items = getItems(item.batchId)
+        val resumableQueue = items.isNotEmpty() &&
+            items.any { it.status == BatchQueueItemStatus.QUEUED } &&
+            items.all {
+                it.status == BatchQueueItemStatus.QUEUED ||
+                    it.status == BatchQueueItemStatus.COMPLETED
+            }
+        if (batch.status == BatchQueueStatus.NEEDS_ATTENTION && resumableQueue) {
+            compareAndSetBatchStatus(
+                item.batchId,
+                BatchQueueStatus.NEEDS_ATTENTION,
+                BatchQueueStatus.PAUSED_NEEDS_PASSWORD,
+                now
+            )
+        }
+        return true
+    }
+
     @Transaction
     open suspend fun pauseRunningBatchAfterProcessDeath(batchId: String, now: Long): Boolean {
         val batch = getBatch(batchId) ?: return false

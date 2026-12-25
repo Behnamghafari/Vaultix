@@ -122,6 +122,58 @@ class BatchQueueDaoTest {
     }
 
     @Test
+    fun exactSameDocumentCanRestorePermissionAndMakeQueueResumable() = runBlocking {
+        val batch = batch(status = BatchQueueStatus.NEEDS_ATTENTION)
+        val blocked = item("blocked", batch.id, 0, persisted = false).copy(
+            status = BatchQueueItemStatus.NEEDS_PERMISSION
+        )
+        dao.insertBatchWithItems(batch, listOf(blocked))
+
+        assertTrue(dao.restoreReadGrantForExactSource(blocked.id, blocked.sourceUri, 50L))
+
+        val restored = dao.getItem(blocked.id)!!
+        assertEquals(BatchQueueItemStatus.QUEUED, restored.status)
+        assertTrue(restored.persistedReadPermission)
+        assertNull(restored.errorCode)
+        assertEquals(BatchQueueStatus.PAUSED_NEEDS_PASSWORD, dao.getBatch(batch.id)!!.status)
+    }
+
+    @Test
+    fun differentDocumentUriCannotReplacePermissionBlockedQueueSource() = runBlocking {
+        val batch = batch(status = BatchQueueStatus.NEEDS_ATTENTION)
+        val blocked = item("blocked", batch.id, 0, persisted = false).copy(
+            status = BatchQueueItemStatus.NEEDS_PERMISSION
+        )
+        dao.insertBatchWithItems(batch, listOf(blocked))
+
+        assertFalse(dao.restoreReadGrantForExactSource(
+            blocked.id, "content://provider/document/a-different-file", 51L
+        ))
+
+        val unchanged = dao.getItem(blocked.id)!!
+        assertEquals(BatchQueueItemStatus.NEEDS_PERMISSION, unchanged.status)
+        assertFalse(unchanged.persistedReadPermission)
+        assertEquals(blocked.sourceUri, unchanged.sourceUri)
+        assertEquals(BatchQueueStatus.NEEDS_ATTENTION, dao.getBatch(batch.id)!!.status)
+    }
+
+    @Test
+    fun queueDoesNotBecomeResumableWhileAnotherItemStillNeedsReview() = runBlocking {
+        val batch = batch(status = BatchQueueStatus.NEEDS_ATTENTION)
+        val blocked = item("blocked", batch.id, 0, persisted = false).copy(
+            status = BatchQueueItemStatus.NEEDS_PERMISSION
+        )
+        val review = item("review", batch.id, 1).copy(status = BatchQueueItemStatus.NEEDS_REVIEW)
+        dao.insertBatchWithItems(batch, listOf(blocked, review))
+
+        assertTrue(dao.restoreReadGrantForExactSource(blocked.id, blocked.sourceUri, 52L))
+
+        assertEquals(BatchQueueStatus.NEEDS_ATTENTION, dao.getBatch(batch.id)!!.status)
+        assertEquals(BatchQueueItemStatus.QUEUED, dao.getItem(blocked.id)!!.status)
+        assertEquals(BatchQueueItemStatus.NEEDS_REVIEW, dao.getItem(review.id)!!.status)
+    }
+
+    @Test
     fun runningBatchCanBePausedForPasswordReentryAfterProcessDeath() = runBlocking {
         val batch = batch(status = BatchQueueStatus.RUNNING)
         dao.insertBatchWithItems(batch, listOf(item("one", batch.id, 0)))

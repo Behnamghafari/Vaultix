@@ -141,6 +141,7 @@ private fun VaultixHome() {
     var historyQuery by remember { mutableStateOf("") }
     var historyFilter by remember { mutableStateOf("ALL") }
     var resumeBatchId by remember { mutableStateOf<String?>(null) }
+    var permissionItemId by remember { mutableStateOf<String?>(null) }
 
     val recentOperations by remember(coordinator) {
         VaultixDatabase.getInstance(context).vaultOperationDao().observeRecentOperations()
@@ -257,6 +258,35 @@ private fun VaultixHome() {
             decryptedResult = null
             decryptPassword = ""
             showDecryptionDialog = true
+        }
+    }
+
+    val permissionPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val itemId = permissionItemId
+        permissionItemId = null
+        if (uri != null && itemId != null) {
+            val selected = retainReadPermission(uri)
+            scope.launch {
+                val queuedItem = batchQueueDao.getItem(itemId)
+                when {
+                    queuedItem == null -> operationError = "The saved queue item no longer exists."
+                    uri.toString() != queuedItem.sourceUri ->
+                        operationError = "Select the exact same original document. A different file cannot replace a saved queue source."
+                    selected?.persistedReadPermission != true ->
+                        operationError = "Android did not grant persistent read access. The queue item remains unchanged."
+                    batchQueueDao.restoreReadGrantForExactSource(
+                        itemId = itemId,
+                        selectedSourceUri = uri.toString(),
+                        now = System.currentTimeMillis()
+                    ) -> {
+                        operationError = null
+                        recoveryNotice = "Read access was restored for ${queuedItem.displayName}. The saved file queue is ready for password re-entry when all items are eligible." to true
+                    }
+                    else -> operationError = "The queue item changed before access could be restored. No source was replaced."
+                }
+            }
         }
     }
 
@@ -738,6 +768,18 @@ private fun VaultixHome() {
                                         BatchQueueItemStatus.NEEDS_REVIEW -> "Review required"
                                     }
                                     Text("• ${item.displayName} — $itemState", color = if (item.status == BatchQueueItemStatus.NEEDS_REVIEW || item.status == BatchQueueItemStatus.NEEDS_PERMISSION || item.status == BatchQueueItemStatus.FAILED) VaultSilver else VaultMuted, fontSize = 11.sp)
+                                    if (item.status == BatchQueueItemStatus.NEEDS_PERMISSION) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                permissionItemId = item.id
+                                                permissionPicker.launch(arrayOf("*/*"))
+                                            },
+                                            enabled = !isEncrypting && !isDecrypting,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("RESELECT THE SAME FILE")
+                                        }
+                                    }
                                 }
                                 val canResume = BatchQueueResumePolicy.canResume(entry.batch.status, entry.items)
                                 if (canResume) {
