@@ -34,6 +34,13 @@ android {
 
     testOptions { unitTests.isReturnDefaultValues = true }
 
+    // Robolectric downloads its Android SDK runtime outside Gradle dependency
+    // resolution. Use Maven Central's canonical endpoint to avoid repo1 redirects
+    // and transient fetch failures in CI.
+    tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+        systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    }
+
     kapt {
         correctErrorTypes = true
         arguments {
