@@ -240,6 +240,38 @@ class VaultOperationRecoveryDaoTest {
         assertNull(dao.getItem("orphan-item"))
     }
 
+
+    @Test
+    fun insertOperationWithItemsRollsBackParentWhenItemInsertFails() = runBlocking {
+        val operation = VaultOperationEntity(
+            id = "atomic-insert-operation",
+            type = OperationType.LOCK,
+            status = OperationStatus.PENDING,
+            createdAtEpochMs = 1L,
+            updatedAtEpochMs = 1L
+        )
+        val item = VaultOperationItemEntity(
+            id = "duplicate-item",
+            operationId = operation.id,
+            sourceUri = "content://source/document",
+            outputUri = null,
+            originalDisplayName = "document.bin",
+            mimeType = "application/octet-stream",
+            expectedSizeBytes = 12L,
+            status = OperationItemStatus.PENDING,
+            createdAtEpochMs = 1L,
+            updatedAtEpochMs = 1L
+        )
+
+        val result = runCatching {
+            dao.insertOperationWithItems(operation, listOf(item, item.copy(sourceUri = "content://source/other")))
+        }
+
+        assertTrue(result.isFailure)
+        assertNull(dao.getOperation(operation.id))
+        assertTrue(dao.getItems(operation.id).isEmpty())
+    }
+
     companion object {
         private const val OPERATION_ID = "room-recovery-operation"
         private const val ITEM_ID = "room-recovery-item"
