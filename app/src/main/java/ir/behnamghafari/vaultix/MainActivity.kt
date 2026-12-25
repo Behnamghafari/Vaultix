@@ -78,6 +78,7 @@ import ir.behnamghafari.vaultix.operations.InterruptedUnlockRecoveryResult
 import ir.behnamghafari.vaultix.operations.InterruptedLockRecoveryResult
 import ir.behnamghafari.vaultix.operations.OperationStatus
 import ir.behnamghafari.vaultix.operations.OperationItemStatus
+import ir.behnamghafari.vaultix.operations.InterruptedSourceDeletionState
 import ir.behnamghafari.vaultix.operations.BatchQueueRecoveryPolicy
 import ir.behnamghafari.vaultix.operations.BatchQueueResumePolicy
 import ir.behnamghafari.vaultix.operations.OperationType
@@ -1050,7 +1051,34 @@ private fun VaultixHome() {
 
 
     selectedHistoryEntry?.let { entry ->
-        OperationDetailsDialog(entry = entry, onDismiss = { selectedHistoryEntry = null })
+        OperationDetailsDialog(
+            entry = entry,
+            onDismiss = { selectedHistoryEntry = null },
+            onRecoverSourceDeletion = { operationId, enteredPassword ->
+                scope.launch {
+                    val passwordBytes = enteredPassword.toByteArray(Charsets.UTF_8)
+                    val outcome = runCatching {
+                        coordinator.recoverInterruptedSourceDeletion(operationId, passwordBytes)
+                    }.getOrNull()
+                    passwordBytes.fill(0)
+                    recoveryNotice = when (outcome?.state) {
+                        InterruptedSourceDeletionState.COMPLETED ->
+                            "The encrypted output was authenticated and the original source was deleted."
+                        InterruptedSourceDeletionState.SOURCE_ALREADY_MISSING ->
+                            "The encrypted output was authenticated. The original source was already missing."
+                        InterruptedSourceDeletionState.SOURCE_RETAINED_RETRYABLE ->
+                            "The original source was retained. Its deletion can be retried after checking access."
+                        InterruptedSourceDeletionState.OUTPUT_NOT_VERIFIED ->
+                            "The password or encrypted output did not pass authentication. The original source was not deleted."
+                        InterruptedSourceDeletionState.OPERATION_NOT_FOUND,
+                        InterruptedSourceDeletionState.JOURNAL_REJECTED,
+                        InterruptedSourceDeletionState.UNSUPPORTED_OPERATION,
+                        null ->
+                            "Recovery could not be completed. The original source was not intentionally deleted."
+                    }
+                }
+            }
+        )
     }
 
     if (showDecryptionDialog) {
@@ -1404,8 +1432,21 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
 }
 
 @Composable
-private fun OperationDetailsDialog(entry: VaultOperationWithItems, onDismiss: () -> Unit) {
+private fun OperationDetailsDialog(
+    entry: VaultOperationWithItems,
+    onDismiss: () -> Unit,
+    onRecoverSourceDeletion: (String, String) -> Unit
+) {
     val operation = entry.operation
+    var recoveryPassword by remember(operation.id) { mutableStateOf("") }
+    var recoveryMessage by remember(operation.id) { mutableStateOf<String?>(null) }
+    var recoveryInProgress by remember(operation.id) { mutableStateOf(false) }
+    val canRecoverSourceDeletion = operation.type == OperationType.LOCK &&
+        operation.status in setOf(
+            OperationStatus.SOURCE_DELETE_REQUESTED,
+            OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE
+        )
+    val recoveryPasswordAssessment = Vlt1PasswordPolicy.assess(recoveryPassword)
     val created = remember(operation.createdAtEpochMs) {
         formatJalaliDate(operation.createdAtEpochMs, "yyyy/MM/dd HH:mm:ss")
     }
@@ -1432,6 +1473,26 @@ private fun OperationDetailsDialog(entry: VaultOperationWithItems, onDismiss: ()
                     DetailLine("Error code", code)
                     Text(errorCodeDescription(code), color = Color(0xFFFFB4AB), fontSize = 11.sp, lineHeight = 16.sp)
                 }
+                if (canRecoverSourceDeletion) {
+                    Text(
+                        "The encrypted output will be authenticated again before Vaultix attempts to delete the exact original file. Encryption will not be repeated.",
+                        color = VaultMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp
+                    )
+                    OutlinedTextField(
+                        value = recoveryPassword,
+                        onValueChange = { recoveryPassword = it; recoveryMessage = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Original encryption password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    )
+                    recoveryMessage?.let {
+                        Text(it, color = Color(0xFFFFB4AB), fontSize = 11.sp, lineHeight = 15.sp)
+                    }
+                }
                 entry.items.forEachIndexed { index, item ->
                     if (entry.items.size > 1) Text("File ${index + 1}", color = VaultBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     DetailLine("File name", item.originalDisplayName)
@@ -1446,7 +1507,25 @@ private fun OperationDetailsDialog(entry: VaultOperationWithItems, onDismiss: ()
                 Text("For privacy, file-provider addresses and internal storage paths are not shown.", color = VaultMuted, fontSize = 10.sp, lineHeight = 14.sp)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("CLOSE") } },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (canRecoverSourceDeletion) {
+                    Button(
+                        enabled = recoveryPasswordAssessment.isValid && !recoveryInProgress,
+                        onClick = {
+                            recoveryInProgress = true
+                            recoveryMessage = "Authenticating the saved encrypted output…"
+                            onRecoverSourceDeletion(operation.id, recoveryPassword)
+                            recoveryPassword = ""
+                            recoveryInProgress = false
+                        }
+                    ) {
+                        Text("VERIFY & RESUME")
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("CLOSE") }
+            }
+        },
         containerColor = VaultPanel,
         titleContentColor = VaultSilver,
         textContentColor = Color.White
