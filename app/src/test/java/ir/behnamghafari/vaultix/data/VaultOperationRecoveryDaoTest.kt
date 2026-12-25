@@ -489,6 +489,56 @@ class VaultOperationRecoveryDaoTest {
     }
 
     @Test
+    fun interruptedSourceDeletionJournalSurvivesDatabaseReopenAndRemainsDiscoverable() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val databaseName = "vaultix-source-deletion-restart-test.db"
+        app.deleteDatabase(databaseName)
+        database.close()
+        database = Room.databaseBuilder(
+            app,
+            VaultixDatabase::class.java,
+            databaseName
+        ).allowMainThreadQueries().build()
+        dao = database.vaultOperationDao()
+
+        insert(
+            OperationType.LOCK,
+            OperationStatus.OUTPUT_VERIFIED,
+            OperationItemStatus.OUTPUT_VERIFIED
+        )
+        assertTrue(dao.requestSourceDeletion(OPERATION_ID, ITEM_ID, 400L))
+
+        database.close()
+        database = Room.databaseBuilder(
+            app,
+            VaultixDatabase::class.java,
+            databaseName
+        ).allowMainThreadQueries().build()
+        dao = database.vaultOperationDao()
+
+        val requested = dao.getInterruptedSourceDeletionOperations()
+        assertEquals(listOf(OPERATION_ID), requested.map { it.id })
+        assertEquals(OperationStatus.SOURCE_DELETE_REQUESTED, dao.getOperation(OPERATION_ID)!!.status)
+        assertEquals(OperationItemStatus.SOURCE_DELETE_REQUESTED, dao.getItem(ITEM_ID)!!.status)
+        assertEquals(OUTPUT_URI, dao.getItem(ITEM_ID)!!.outputUri)
+
+        assertTrue(dao.failSourceDeletion(OPERATION_ID, ITEM_ID, "SOURCE_DELETE_PROVIDER_REJECTED", 401L))
+        database.close()
+        database = Room.databaseBuilder(
+            app,
+            VaultixDatabase::class.java,
+            databaseName
+        ).allowMainThreadQueries().build()
+        dao = database.vaultOperationDao()
+
+        val retryable = dao.getInterruptedSourceDeletionOperations()
+        assertEquals(listOf(OPERATION_ID), retryable.map { it.id })
+        assertEquals(OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE, dao.getOperation(OPERATION_ID)!!.status)
+        assertEquals(OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE, dao.getItem(ITEM_ID)!!.status)
+        assertEquals(OUTPUT_URI, dao.getItem(ITEM_ID)!!.outputUri)
+    }
+
+    @Test
     fun roomCreatesAllJournalLookupIndexes() {
         val expected = setOf(
             "index_vault_operations_status",
