@@ -199,14 +199,20 @@ abstract class VaultOperationDao {
         if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.LOCK ||
             item.operationId != operationId
         ) return false
-        val expectedOperation = when (operation.status) {
-            OperationStatus.OUTPUT_VERIFIED -> OperationStatus.OUTPUT_VERIFIED
-            OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE -> OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE
-            else -> return false
-        }
-        val expectedItem = when (item.status) {
-            OperationItemStatus.OUTPUT_VERIFIED -> OperationItemStatus.OUTPUT_VERIFIED
-            OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE -> OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE
+        if (item.outputUri.isNullOrBlank()) return false
+        val expectedOperation: OperationStatus
+        val expectedItem: OperationItemStatus
+        when {
+            operation.status == OperationStatus.OUTPUT_VERIFIED &&
+                item.status == OperationItemStatus.OUTPUT_VERIFIED -> {
+                expectedOperation = OperationStatus.OUTPUT_VERIFIED
+                expectedItem = OperationItemStatus.OUTPUT_VERIFIED
+            }
+            operation.status == OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE &&
+                item.status == OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE -> {
+                expectedOperation = OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE
+                expectedItem = OperationItemStatus.SOURCE_DELETE_FAILED_RETRYABLE
+            }
             else -> return false
         }
         if (compareAndSetStatus(operationId, expectedOperation, OperationStatus.SOURCE_DELETE_REQUESTED, now) != 1) return false
@@ -271,14 +277,20 @@ abstract class VaultOperationDao {
         if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.UNLOCK ||
             item.operationId != operationId
         ) return false
-        val expectedOperation = when (operation.status) {
-            OperationStatus.RESTORED_OUTPUT_VERIFIED -> OperationStatus.RESTORED_OUTPUT_VERIFIED
-            OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
-            else -> return false
-        }
-        val expectedItem = when (item.status) {
-            OperationItemStatus.OUTPUT_VERIFIED -> OperationItemStatus.OUTPUT_VERIFIED
-            OperationItemStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> OperationItemStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
+        if (item.outputUri.isNullOrBlank()) return false
+        val expectedOperation: OperationStatus
+        val expectedItem: OperationItemStatus
+        when {
+            operation.status == OperationStatus.RESTORED_OUTPUT_VERIFIED &&
+                item.status == OperationItemStatus.OUTPUT_VERIFIED -> {
+                expectedOperation = OperationStatus.RESTORED_OUTPUT_VERIFIED
+                expectedItem = OperationItemStatus.OUTPUT_VERIFIED
+            }
+            operation.status == OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE &&
+                item.status == OperationItemStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> {
+                expectedOperation = OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
+                expectedItem = OperationItemStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
+            }
             else -> return false
         }
         if (compareAndSetStatus(operationId, expectedOperation, OperationStatus.ENCRYPTED_SOURCE_DELETE_REQUESTED, now) != 1) return false
