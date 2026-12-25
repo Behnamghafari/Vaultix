@@ -635,6 +635,14 @@ abstract class VaultOperationDao {
         itemId: String, expectedStatus: OperationItemStatus, now: Long, errorCode: String
     ): Int
 
+    @Query("""
+        SELECT * FROM vault_operations
+        WHERE type = 'LOCK'
+          AND status IN ('SOURCE_DELETE_REQUESTED', 'SOURCE_DELETE_FAILED_RETRYABLE')
+        ORDER BY updatedAtEpochMs
+    """)
+    abstract suspend fun getInterruptedSourceDeletionOperations(): List<VaultOperationEntity>
+
     @Query("SELECT * FROM vault_operations WHERE status = 'RECOVERY_REQUIRED' ORDER BY updatedAtEpochMs")
     abstract suspend fun getOperationsRequiringRecovery(): List<VaultOperationEntity>
 }
