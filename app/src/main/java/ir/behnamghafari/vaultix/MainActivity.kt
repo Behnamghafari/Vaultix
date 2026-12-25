@@ -1389,6 +1389,7 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
     val needsAttention = operation.status == OperationStatus.RECOVERY_REQUIRED ||
         operation.status == OperationStatus.ENCRYPTION_FAILED_RETRYABLE ||
         operation.status == OperationStatus.DECRYPTION_FAILED_RETRYABLE ||
+        operation.status == OperationStatus.SOURCE_DELETE_REQUESTED ||
         operation.status == OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE ||
         operation.status == OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
     val statusColor = when {
@@ -1560,6 +1561,7 @@ private fun operationStatusLabel(status: OperationStatus): String = when (status
     OperationStatus.RECOVERY_REQUIRED -> "Needs recovery"
     OperationStatus.ENCRYPTION_FAILED_RETRYABLE -> "Encryption can be retried"
     OperationStatus.DECRYPTION_FAILED_RETRYABLE -> "Decryption can be retried"
+    OperationStatus.SOURCE_DELETE_REQUESTED -> "Original file deletion needs recovery"
     OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE -> "Source cleanup can be retried"
     OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE -> "Encrypted source cleanup can be retried"
     else -> status.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
@@ -1698,25 +1700,3 @@ private suspend fun reconcileDurableBatchQueues(
         permissionItems += reconciledItems.count { it.status == BatchQueueItemStatus.NEEDS_PERMISSION }
         val finalStatus = when {
             reconciledItems.any {
-                it.status == BatchQueueItemStatus.QUEUED ||
-                    it.status == BatchQueueItemStatus.PROCESSING
-            } -> BatchQueueStatus.PAUSED_NEEDS_PASSWORD
-            reconciledItems.any {
-                it.status == BatchQueueItemStatus.NEEDS_PERMISSION ||
-                    it.status == BatchQueueItemStatus.NEEDS_REVIEW ||
-                    it.status == BatchQueueItemStatus.FAILED
-            } -> BatchQueueStatus.NEEDS_ATTENTION
-            reconciledItems.isNotEmpty() && reconciledItems.all {
-                it.status == BatchQueueItemStatus.COMPLETED
-            } -> BatchQueueStatus.COMPLETED
-            else -> BatchQueueStatus.NEEDS_ATTENTION
-        }
-        if (batchStatus != finalStatus) {
-            batchQueueDao.compareAndSetBatchStatus(
-                batch.id, batchStatus, finalStatus, System.currentTimeMillis()
-            )
-        }
-    }
-
-    return BatchQueueRecoverySummary(reviewItems, permissionItems)
-}
