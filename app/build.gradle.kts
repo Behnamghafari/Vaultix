@@ -43,7 +43,6 @@ android {
 
 }
 
-// Keep KAPT configuration at project scope so Room's compiler receives schema export arguments.
 kapt {
     correctErrorTypes = true
     arguments {
@@ -51,10 +50,6 @@ kapt {
     }
 }
 
-// Room writes schema JSON as a compiler side effect. Do not restore KAPT from
-// Gradle's build cache: that cache entry may omit the schema side-effect file.
-// Configure lazily because Android registers variant KAPT tasks after this script
-// is evaluated.
 tasks.configureEach {
     if (name == "kaptReleaseKotlin") {
         outputs.cacheIf { false }
@@ -62,19 +57,23 @@ tasks.configureEach {
     }
 }
 
-// Fail CI if Room stops exporting its versioned schema or required journal tables.
 tasks.register("verifyRoomSchemaExport") {
     dependsOn("kaptReleaseKotlin")
     doLast {
         val schemaRoot = file("$projectDir/schemas")
         val schemaFiles = fileTree(schemaRoot).matching { include("**/*.json") }.files
-        val versionOne = schemaFiles.filter { it.name == "1.json" }
-        check(versionOne.size == 1) {
-            "Expected exactly one exported Room schema version 1 JSON under app/schemas; found: ${schemaFiles.map { it.relativeTo(projectDir) }}"
+        val currentSchema = schemaFiles.filter { it.name == "2.json" }
+        check(currentSchema.size == 1) {
+            "Expected exactly one exported Room schema version 2 JSON under app/schemas; found: ${schemaFiles.map { it.relativeTo(projectDir) }}"
         }
-        val schemaText = versionOne.single().readText()
-        check(schemaText.contains("vault_operations") && schemaText.contains("vault_operation_items")) {
-            "Exported Room schema is missing required operation journal tables"
+        val schemaText = currentSchema.single().readText()
+        check(
+            schemaText.contains("vault_operations") &&
+                schemaText.contains("vault_operation_items") &&
+                schemaText.contains("batch_queues") &&
+                schemaText.contains("batch_queue_items")
+        ) {
+            "Exported Room schema is missing required operation or batch queue tables"
         }
     }
 }

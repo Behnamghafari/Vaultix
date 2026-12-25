@@ -7,13 +7,19 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
 @Database(
-    entities = [VaultOperationEntity::class, VaultOperationItemEntity::class],
-    version = 1,
+    entities = [
+        VaultOperationEntity::class,
+        VaultOperationItemEntity::class,
+        BatchQueueEntity::class,
+        BatchQueueItemEntity::class
+    ],
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(VaultixConverters::class)
 abstract class VaultixDatabase : RoomDatabase() {
     abstract fun vaultOperationDao(): VaultOperationDao
+    abstract fun batchQueueDao(): BatchQueueDao
 
     companion object {
         @Volatile private var INSTANCE: VaultixDatabase? = null
@@ -24,7 +30,10 @@ abstract class VaultixDatabase : RoomDatabase() {
                     context.applicationContext,
                     VaultixDatabase::class.java,
                     "vaultix_operations.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(VaultixMigrations.MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
     }
 }
