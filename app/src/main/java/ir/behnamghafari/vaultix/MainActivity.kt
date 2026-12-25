@@ -1057,7 +1057,10 @@ private fun VaultixHome() {
             onRecoverSourceDeletion = { operationId, enteredPassword ->
                 val passwordBytes = enteredPassword.toByteArray(Charsets.UTF_8)
                 try {
-                    coordinator.recoverInterruptedSourceDeletion(operationId, passwordBytes)
+                    coordinator.recoverInterruptedSourceDeletion(operationId, passwordBytes).also {
+                        selectedHistoryEntry = operationDao.getOperationWithItems(operationId)
+                            ?: selectedHistoryEntry
+                    }
                 } finally {
                     passwordBytes.fill(0)
                 }
@@ -1373,6 +1376,7 @@ private fun OperationHistoryItem(entry: VaultOperationWithItems, onClick: () -> 
     val needsAttention = operation.status == OperationStatus.RECOVERY_REQUIRED ||
         operation.status == OperationStatus.ENCRYPTION_FAILED_RETRYABLE ||
         operation.status == OperationStatus.DECRYPTION_FAILED_RETRYABLE ||
+        operation.status == OperationStatus.SOURCE_DELETE_REQUESTED ||
         operation.status == OperationStatus.SOURCE_DELETE_FAILED_RETRYABLE ||
         operation.status == OperationStatus.ENCRYPTED_SOURCE_DELETE_FAILED_RETRYABLE
     val statusColor = when {
