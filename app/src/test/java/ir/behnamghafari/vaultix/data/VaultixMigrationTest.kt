@@ -5,6 +5,9 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import kotlinx.coroutines.runBlocking
+import ir.behnamghafari.vaultix.operations.OperationItemStatus
+import ir.behnamghafari.vaultix.operations.OperationStatus
+import ir.behnamghafari.vaultix.operations.OperationType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
