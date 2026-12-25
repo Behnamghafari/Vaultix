@@ -75,6 +75,7 @@ import ir.behnamghafari.vaultix.operations.OperationItemStatus
 import ir.behnamghafari.vaultix.operations.BatchQueueRecoveryPolicy
 import ir.behnamghafari.vaultix.operations.BatchQueueResumePolicy
 import ir.behnamghafari.vaultix.operations.OperationType
+import ir.behnamghafari.vaultix.storage.OutputShareIntentFactory
 import ir.behnamghafari.vaultix.storage.PersistedUriGrantPolicy
 import ir.behnamghafari.vaultix.storage.PrivateTempRecovery
 import kotlinx.coroutines.CancellationException
@@ -89,6 +90,21 @@ private val VaultSilver = Color(0xFFD8E2EF)
 private val VaultMuted = Color(0xFF91A4BA)
 
 private data class SelectedDocument(val uri: Uri, val persistedReadPermission: Boolean)
+
+private fun launchOutputShare(
+    context: Context,
+    outputUri: String,
+    displayName: String,
+    mimeType: String
+) {
+    val sendIntent = OutputShareIntentFactory.create(
+        contentResolver = context.contentResolver,
+        outputUri = Uri.parse(outputUri),
+        displayName = displayName,
+        mimeType = mimeType
+    )
+    context.startActivity(Intent.createChooser(sendIntent, "Share $displayName"))
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -916,6 +932,23 @@ private fun VaultixHome() {
                         ) {
                             Text("OPEN ENCRYPTED FILE")
                         }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    launchOutputShare(
+                                        context = context,
+                                        outputUri = result.outputUri,
+                                        displayName = result.outputDisplayName,
+                                        mimeType = "application/octet-stream"
+                                    )
+                                }.onFailure {
+                                    operationError = "The encrypted file was saved, but sharing could not be started."
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("SHARE ENCRYPTED FILE")
+                        }
                     }
                 }
             }
@@ -948,6 +981,24 @@ private fun VaultixHome() {
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("OPEN RESTORED FILE")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    launchOutputShare(
+                                        context = context,
+                                        outputUri = result.outputUri,
+                                        displayName = result.outputDisplayName,
+                                        mimeType = context.contentResolver.getType(Uri.parse(result.outputUri))
+                                            ?: "application/octet-stream"
+                                    )
+                                }.onFailure {
+                                    operationError = "The restored file was saved, but sharing could not be started."
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("SHARE RESTORED FILE")
                         }
                     }
                 }
