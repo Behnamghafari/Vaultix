@@ -188,6 +188,41 @@ abstract class VaultOperationDao {
     }
 
 
+
+    @Transaction
+    open suspend fun markLockOutputVerified(operationId: String, itemId: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.LOCK ||
+            operation.status != OperationStatus.ENCRYPTING ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.PROCESSING ||
+            item.outputUri.isNullOrBlank()
+        ) return false
+        if (compareAndSetStatus(operationId, OperationStatus.ENCRYPTING, OperationStatus.OUTPUT_VERIFIED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.PROCESSING, OperationItemStatus.OUTPUT_VERIFIED, now) == 1) {
+            "Verified encrypted output could not be journaled for the operation item"
+        }
+        return true
+    }
+
+    @Transaction
+    open suspend fun markUnlockOutputVerified(operationId: String, itemId: String, now: Long): Boolean {
+        val operation = getOperation(operationId) ?: return false
+        val item = getItem(itemId) ?: return false
+        if (operation.type != ir.behnamghafari.vaultix.operations.OperationType.UNLOCK ||
+            operation.status != OperationStatus.DECRYPTING ||
+            item.operationId != operationId ||
+            item.status != OperationItemStatus.PROCESSING ||
+            item.outputUri.isNullOrBlank()
+        ) return false
+        if (compareAndSetStatus(operationId, OperationStatus.DECRYPTING, OperationStatus.RESTORED_OUTPUT_VERIFIED, now) != 1) return false
+        check(compareAndSetItemStatus(itemId, OperationItemStatus.PROCESSING, OperationItemStatus.OUTPUT_VERIFIED, now) == 1) {
+            "Verified restored output could not be journaled for the operation item"
+        }
+        return true
+    }
+
     /**
      * Persists deletion intent only after the output has been verified. A failed
      * deletion can be retried from its dedicated state without repeating encryption.

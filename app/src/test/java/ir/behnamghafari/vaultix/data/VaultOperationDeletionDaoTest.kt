@@ -41,6 +41,38 @@ class VaultOperationDeletionDaoTest {
         )
     }
 
+
+    @Test fun lockOutputVerificationMustBeJournaledBeforeDeletionRequest() = runBlocking {
+        insert(OperationType.LOCK, OperationStatus.ENCRYPTING, OperationItemStatus.PROCESSING)
+        assertTrue(dao.markLockOutputVerified("op", "item", 2L))
+        assertEquals(OperationStatus.OUTPUT_VERIFIED, dao.getOperation("op")!!.status)
+        assertEquals(OperationItemStatus.OUTPUT_VERIFIED, dao.getItem("item")!!.status)
+        assertTrue(dao.requestSourceDeletion("op", "item", 3L))
+    }
+
+    @Test fun unlockOutputVerificationMustBeJournaledBeforeDeletionRequest() = runBlocking {
+        insert(OperationType.UNLOCK, OperationStatus.DECRYPTING, OperationItemStatus.PROCESSING)
+        assertTrue(dao.markUnlockOutputVerified("op", "item", 2L))
+        assertEquals(OperationStatus.RESTORED_OUTPUT_VERIFIED, dao.getOperation("op")!!.status)
+        assertEquals(OperationItemStatus.OUTPUT_VERIFIED, dao.getItem("item")!!.status)
+        assertTrue(dao.requestEncryptedSourceDeletion("op", "item", 3L))
+    }
+
+    @Test fun outputCannotBeMarkedVerifiedWithoutJournaledOutputUri() = runBlocking {
+        dao.insertOperationWithItems(
+            VaultOperationEntity("op", OperationType.LOCK, OperationStatus.ENCRYPTING, 1L, 1L),
+            listOf(VaultOperationItemEntity(
+                id = "item", operationId = "op", sourceUri = "content://source/document/1",
+                outputUri = null, originalDisplayName = "file.bin",
+                mimeType = "application/octet-stream", expectedSizeBytes = 10L,
+                status = OperationItemStatus.PROCESSING, createdAtEpochMs = 1L, updatedAtEpochMs = 1L
+            ))
+        )
+        assertFalse(dao.markLockOutputVerified("op", "item", 2L))
+        assertEquals(OperationStatus.ENCRYPTING, dao.getOperation("op")!!.status)
+        assertEquals(OperationItemStatus.PROCESSING, dao.getItem("item")!!.status)
+    }
+
     @Test fun lockDeletionIntentCanOnlyStartAfterVerifiedOutputAndUpdatesBothRows() = runBlocking {
         insert(OperationType.LOCK, OperationStatus.OUTPUT_VERIFIED, OperationItemStatus.OUTPUT_VERIFIED)
         assertTrue(dao.requestSourceDeletion("op", "item", 2L))
