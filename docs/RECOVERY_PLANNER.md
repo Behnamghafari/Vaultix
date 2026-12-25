@@ -33,9 +33,30 @@ UNLOCK operations whose single item has an exact journaled MediaStore output URI
   guarded by operation type, both statuses, item ownership, and exact URI equality.
 
 This is not yet a general recovery engine. Operations with multiple items, missing journal
-URIs, SAF outputs, source deletion checkpoints, verified-but-visible outputs, or any
-ambiguous state are not automatically resumed. They must remain conservative until a
-specific recovery rule and tests exist.
+URIs, SAF outputs, verified-but-visible outputs, or any ambiguous state are not automatically
+resumed. They must remain conservative until a specific recovery rule and tests exist.
+
+## Interrupted LOCK source-deletion recovery
+
+A narrow, user-initiated recovery path now handles a single-item LOCK operation left in
+SOURCE_DELETE_REQUESTED or SOURCE_DELETE_FAILED_RETRYABLE:
+
+- The user must re-enter the original encryption password; passwords are never persisted.
+- The coordinator reopens the exact journaled encrypted output and authenticates the complete
+  VLT1 container again, including all records, final authenticator, and EOF.
+- Only after successful authentication may the exact journaled SAF source URI be passed to
+  the existing guarded document deleter.
+- SOURCE_DELETE_REQUESTED resumes deletion directly; SOURCE_DELETE_FAILED_RETRYABLE first
+  re-enters the requested checkpoint through the DAO's compare-and-set transaction.
+- A missing source is reconciled as removed only after output authentication succeeds.
+- Provider rejection, permission loss, or provider failure retains the source and records a
+  retryable deletion state. Encryption and publication are never repeated.
+- Wrong passwords, unavailable/invalid outputs, mismatched journal state, and unsupported
+  operations fail closed without calling the source deleter.
+
+This path is exposed by the coordinator but is not enabled as an automatic startup action.
+The UI must explicitly request the password before invoking it. Real-device SAF provider
+validation is still required before enabling destructive behavior by default.
 
 ## Safety decisions
 
