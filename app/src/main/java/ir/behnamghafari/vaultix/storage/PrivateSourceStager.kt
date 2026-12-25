@@ -51,20 +51,7 @@ class PrivateSourceStager {
             var total = 0L
             input.use { source ->
                 FileOutputStream(staged).use { fileOut ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        val count = source.read(buffer)
-                        if (count < 0) break
-                        if (count == 0) {
-                            val single = source.read()
-                            if (single < 0) break
-                            fileOut.write(single)
-                            total = Math.addExact(total, 1L)
-                        } else {
-                            fileOut.write(buffer, 0, count)
-                            total = Math.addExact(total, count.toLong())
-                        }
-                    }
+                    total = SecureStreamCopy.copy(source, fileOut)
                     fileOut.flush()
                     fileOut.fd.sync()
                 }
