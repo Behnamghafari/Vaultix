@@ -182,7 +182,7 @@ class BatchQueueDaoTest {
         val review = item("review", batch.id, 1).copy(status = BatchQueueItemStatus.NEEDS_REVIEW)
         dao.insertBatchWithItems(batch, listOf(blocked, review))
 
-        assertTrue(dao.restoreReadGrantForExactSource(blocked.id, blocked.sourceUri, 52L))
+        assertTrue(dao.restoreReadGrantForExactSource(blocked.id, blocked.sourceUri, false, 52L))
 
         assertEquals(BatchQueueStatus.NEEDS_ATTENTION, dao.getBatch(batch.id)!!.status)
         assertEquals(BatchQueueItemStatus.QUEUED, dao.getItem(blocked.id)!!.status)
