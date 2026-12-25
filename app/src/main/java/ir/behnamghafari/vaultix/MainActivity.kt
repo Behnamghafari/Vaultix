@@ -73,6 +73,7 @@ import ir.behnamghafari.vaultix.operations.InterruptedLockRecoveryResult
 import ir.behnamghafari.vaultix.operations.OperationStatus
 import ir.behnamghafari.vaultix.operations.OperationItemStatus
 import ir.behnamghafari.vaultix.operations.BatchQueueRecoveryPolicy
+import ir.behnamghafari.vaultix.operations.BatchQueueResumePolicy
 import ir.behnamghafari.vaultix.operations.OperationType
 import ir.behnamghafari.vaultix.storage.PersistedUriGrantPolicy
 import ir.behnamghafari.vaultix.storage.PrivateTempRecovery
@@ -336,14 +337,10 @@ private fun VaultixHome() {
             val saved = batchQueueDao.getBatchWithItems(batchId) ?: error("The saved batch no longer exists.")
             check(saved.batch.type == expectedType) { "The saved batch type does not match." }
             check(saved.batch.status == BatchQueueStatus.PAUSED_NEEDS_PASSWORD) { "This batch is not in a resumable state." }
-            check(saved.items.isNotEmpty() && saved.items.all { it.status == BatchQueueItemStatus.COMPLETED || it.status == BatchQueueItemStatus.QUEUED }) {
+            check(BatchQueueResumePolicy.canResume(saved.batch.status, saved.items)) {
                 "This batch contains files that need access or manual review. It cannot be resumed automatically."
             }
             val pending = saved.items.filter { it.status == BatchQueueItemStatus.QUEUED }
-            check(pending.isNotEmpty()) { "There are no remaining files to process." }
-            check(pending.all { !it.operationId.isNullOrBlank() && !it.operationItemId.isNullOrBlank() }) {
-                "A queued file is missing its operation identity and needs review."
-            }
             val inaccessible = pending.filter { !hasPersistedReadGrant(Uri.parse(it.sourceUri)) }
             inaccessible.forEach { item ->
                 batchQueueDao.compareAndSetItemStatus(item.id, BatchQueueItemStatus.QUEUED, BatchQueueItemStatus.NEEDS_PERMISSION,
@@ -742,9 +739,7 @@ private fun VaultixHome() {
                                     }
                                     Text("• ${item.displayName} — $itemState", color = if (item.status == BatchQueueItemStatus.NEEDS_REVIEW || item.status == BatchQueueItemStatus.NEEDS_PERMISSION || item.status == BatchQueueItemStatus.FAILED) VaultSilver else VaultMuted, fontSize = 11.sp)
                                 }
-                                val canResume = entry.batch.status == BatchQueueStatus.PAUSED_NEEDS_PASSWORD &&
-                                    entry.items.any { it.status == BatchQueueItemStatus.QUEUED } &&
-                                    entry.items.all { it.status == BatchQueueItemStatus.QUEUED || it.status == BatchQueueItemStatus.COMPLETED }
+                                val canResume = BatchQueueResumePolicy.canResume(entry.batch.status, entry.items)
                                 if (canResume) {
                                     Button(onClick = {
                                         resumeBatchId = entry.batch.id
