@@ -775,11 +775,39 @@ private fun VaultixHome() {
                                     Text("• ${item.displayName} — $itemState", color = if (item.status == BatchQueueItemStatus.NEEDS_REVIEW || item.status == BatchQueueItemStatus.NEEDS_PERMISSION || item.status == BatchQueueItemStatus.FAILED) VaultSilver else VaultMuted, fontSize = 11.sp)
                                     if (item.status == BatchQueueItemStatus.NEEDS_REVIEW) {
                                         Text(
-                                            "This item is not retried automatically because its operation journal shows progress that needs manual review. Check operation history before selecting it again.",
+                                            "This item is not retried automatically because its operation journal shows progress that needs manual review. Inspect the recorded operation before deciding what to do next.",
                                             color = VaultMuted,
                                             fontSize = 10.sp,
                                             lineHeight = 14.sp
                                         )
+                                        val relatedOperation = item.operationId?.let { operationId ->
+                                            recentOperations.firstOrNull { it.operation.id == operationId }
+                                        }
+                                        if (relatedOperation != null) {
+                                            OutlinedButton(
+                                                onClick = { selectedHistoryEntry = relatedOperation },
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("OPEN OPERATION DETAILS")
+                                            }
+                                        } else {
+                                            Text(
+                                                buildString {
+                                                    append("Operation ID: ")
+                                                    append(item.operationId ?: "unavailable")
+                                                    item.errorCode?.let { append(" · Error: ").append(it) }
+                                                },
+                                                color = VaultMuted,
+                                                fontSize = 9.sp,
+                                                lineHeight = 13.sp
+                                            )
+                                            Text(
+                                                "The operation is not in the latest 20 history entries. Keep this ID for manual support or investigation.",
+                                                color = VaultMuted,
+                                                fontSize = 9.sp,
+                                                lineHeight = 13.sp
+                                            )
+                                        }
                                     }
                                     if (item.status == BatchQueueItemStatus.NEEDS_PERMISSION) {
                                         OutlinedButton(
